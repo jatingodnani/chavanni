@@ -4,6 +4,9 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 
 ## [Unreleased]
 
+### Fixed
+- **Total amount in Add manual transaction:** the **Total amount** box now shows quantity × price as you type, instead of looking like nothing was calculated. You can still type your own total over it, by [shikharvaish28](https://github.com/shikharvaish28) (#619).
+
 ## [0.8.0] - 2027-01-01
 
 ### Added

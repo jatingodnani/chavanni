@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ApiError } from "../../lib/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
@@ -63,8 +63,7 @@ describe("ManualEventPanel", () => {
     );
     fireEvent.change(screen.getByLabelText("Asset kind"), { target: { value: "custom" } });
     fireEvent.change(screen.getByLabelText("Price / NAV"), { target: { value: "1000" } });
-    expect(screen.queryByText(/Computed total/)).toBeNull();
-    expect(screen.getByPlaceholderText("Enter amount")).toBeTruthy();
+    expect((screen.getByPlaceholderText("Enter amount") as HTMLInputElement).value).toBe("");
   });
 
   it("resets the event type to one that fits when the asset kind goes EPF and back to stock", () => {
@@ -293,10 +292,11 @@ describe("ManualEventPanel form layout and conditional fields", () => {
     vi.unstubAllGlobals();
   });
 
-  const renderPanel = (onAddManualEvent = vi.fn()) => {
+  const renderPanel = (onAddManualEvent = vi.fn(), privacy = false) => {
     render(
       <ManualEventPanel
         open
+        privacy={privacy}
         pans={pans}
         accounts={[]}
         onClose={vi.fn()}
@@ -324,10 +324,147 @@ describe("ManualEventPanel form layout and conditional fields", () => {
     renderPanel();
     fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "0.29" } });
     fireEvent.change(screen.getByLabelText("Price / NAV"), { target: { value: "0.5" } });
-    expect(screen.getByText("₹0.15")).toBeTruthy();
+    expect((screen.getByLabelText("Total amount (₹)") as HTMLInputElement).value).toBe("0.15");
     fireEvent.change(screen.getByLabelText(/Fees \/ brokerage/), { target: { value: "5" } });
     fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "USD" } });
     expect((screen.getByLabelText(/Fees \/ brokerage/) as HTMLInputElement).value).toBe("");
+  });
+
+  const type = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const totalBox = () => screen.getByLabelText("Total amount (₹)") as HTMLInputElement;
+
+  it("shows quantity × price in the total box without sending it", async () => {
+    const save = renderPanel();
+    type("Instrument name", "Example");
+    expect(totalBox().value).toBe("");
+    type("Quantity", "12");
+    type("Price / NAV", "154");
+    expect(totalBox().value).toBe("1848.00");
+    type("Quantity", "13");
+    expect(totalBox().value).toBe("2002.00");
+    type("Quantity", "13x");
+    expect(totalBox().value).toBe("");
+    type("Quantity", "13");
+    fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0][0].amount).toBeUndefined();
+  });
+
+  it("keeps a total typed over the computed one, and sends it for the server to check", async () => {
+    const save = renderPanel();
+    type("Instrument name", "Example");
+    type("Price / NAV", "154");
+    type("Total amount (₹)", "150.00");
+    type("Quantity", "12");
+    expect(totalBox().value).toBe("150.00");
+    fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0][0]).toMatchObject({ quantity: "12", price: "154", amount: "150.00" });
+  });
+
+  it("leaves the total empty when the product rounds to nothing", () => {
+    renderPanel();
+    type("Quantity", "0.001");
+    type("Price / NAV", "0.001");
+    expect(totalBox().value).toBe("");
+  });
+
+  const selected = () => [totalBox().selectionStart, totalBox().selectionEnd];
+
+  it("selects the computed total on focus, so typing replaces it", () => {
+    renderPanel();
+    type("Quantity", "12");
+    type("Price / NAV", "154");
+    act(() => totalBox().focus());
+    expect(selected()).toEqual([0, "1848.00".length]);
+  });
+
+  it("keeps the computed total selected through every click", () => {
+    renderPanel();
+    type("Quantity", "12");
+    type("Price / NAV", "154");
+    const click = () => {
+      // What the browser does unless mousedown is cancelled: focus, and leave a caret.
+      if (fireEvent.mouseDown(totalBox())) {
+        act(() => totalBox().focus());
+        totalBox().setSelectionRange(2, 2);
+      }
+      fireEvent.mouseUp(totalBox());
+    };
+    click();
+    expect(selected()).toEqual([0, "1848.00".length]);
+    click();
+    expect(selected()).toEqual([0, "1848.00".length]);
+  });
+
+  it("leaves a click in an entered total alone", () => {
+    renderPanel();
+    type("Total amount (₹)", "150.00");
+    expect(fireEvent.mouseDown(totalBox())).toBe(true);
+  });
+
+  it("does not select a total the person entered", () => {
+    renderPanel();
+    type("Total amount (₹)", "150.00");
+    totalBox().setSelectionRange(2, 2);
+    act(() => totalBox().focus());
+    expect(selected()).toEqual([2, 2]);
+  });
+
+  it("does not ask to save a computed total hidden by privacy mode", () => {
+    const onClose = vi.fn();
+    const panel = (privacy: boolean) => (
+      <ManualEventPanel
+        open
+        privacy={privacy}
+        pans={pans}
+        accounts={[]}
+        onClose={onClose}
+        onAddManualEvent={vi.fn()}
+      />
+    );
+    const view = render(panel(false));
+    type("Quantity", "12");
+    type("Price / NAV", "154");
+    act(() => totalBox().focus());
+    view.rerender(panel(true));
+    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    expect(screen.queryByRole("alertdialog", { name: "Close without saving?" })).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    type("Total amount (₹)", "150.00");
+    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    expect(screen.getByRole("alertdialog", { name: "Close without saving?" })).toBeTruthy();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays empty after clearing the total until focus leaves", () => {
+    renderPanel();
+    type("Price / NAV", "154");
+    fireEvent.focus(totalBox());
+    type("Total amount (₹)", "");
+    expect(totalBox().value).toBe("");
+    fireEvent.blur(totalBox());
+    expect(totalBox().value).toBe("154.00");
+  });
+
+  it("shows the computed total again when the event type changes after clearing", () => {
+    renderPanel();
+    type("Price / NAV", "154");
+    type("Total amount (₹)", "");
+    type("Event type", "SELL");
+    expect(totalBox().value).toBe("154.00");
+  });
+
+  it("keeps the computed total out of the box in privacy mode", () => {
+    renderPanel(vi.fn(), true);
+    type("Quantity", "12");
+    type("Price / NAV", "154");
+    expect(totalBox().value).toBe("");
+    expect(totalBox().placeholder).toBe("₹ •••••");
+    type("Total amount (₹)", "150.00");
+    expect(totalBox().value).toBe("150.00");
   });
 
   it("keeps an entered total and brokerage on a sale", async () => {
@@ -576,7 +713,7 @@ describe("ManualEventPanel form layout and conditional fields", () => {
     fireEvent.change(screen.getByLabelText("Stated value (₹)"), {
       target: { value: "100000" },
     });
-    expect(screen.queryByText(/Computed total/)).toBeNull();
+    expect((screen.getByLabelText("Stated value (₹)") as HTMLInputElement).value).toBe("100000");
     fireEvent.click(screen.getByRole("button", { name: "Save transaction" }));
     await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1));
     expect(onAdd.mock.calls[0][0]).toMatchObject({
