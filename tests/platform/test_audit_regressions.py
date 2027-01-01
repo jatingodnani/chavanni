@@ -495,21 +495,21 @@ def test_feeds_amfi_parentheses_and_bhavcopy_sgb_coupon(tmp_path: Path) -> None:
 
     res = sync_nse_bhavcopy(conn, zip_bytes=buf.getvalue())
     assert res["prices_upserted"] == 2
-    p_clean_coupon_day = conn.execute(
+    p_coupon_day = conn.execute(
         "SELECT price FROM prices WHERE instrument_id = ? AND as_of = '2026-03-09'",
         (sgb_id,),
     ).fetchone()["price"]
-    p_accrued = conn.execute(
+    p_between_coupons = conn.execute(
         "SELECT price FROM prices WHERE instrument_id = ? AND as_of = '2026-04-09'",
         (sgb_id,),
     ).fetchone()["price"]
-    # Stored as published; cleaning happens once when the ledger loads prices for use.
-    assert Decimal(p_clean_coupon_day) == Decimal("7500.00")
-    assert Decimal(p_accrued) == Decimal("7550.00")
+    # Stored and used as published, on a coupon date and between coupon dates.
+    assert Decimal(p_coupon_day) == Decimal("7500.00")
+    assert Decimal(p_between_coupons) == Decimal("7550.00")
     ledger = load_ledger(conn, as_of=date(2026, 6, 30))
     by_date = {p.as_of: p for p in ledger.prices_by_inst[sgb_id]}
     assert by_date[date(2026, 3, 9)].price == Decimal("7500.00")
-    assert by_date[date(2026, 4, 9)].price < Decimal("7550.00")
+    assert by_date[date(2026, 4, 9)].price == Decimal("7550.00")
     conn.close()
 
 

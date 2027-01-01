@@ -20,7 +20,6 @@ from chavanni.core.analytics.income import compute_income
 from chavanni.core.config import Config
 from chavanni.core.db.connect import connect_rw, write_tx
 from chavanni.core.db.migrate import migrate
-from chavanni.core.feeds.nse_bhavcopy import sync_nse_bhavcopy
 from chavanni.core.ingest.models import IngestionError
 from chavanni.core.ingest.parsers.chavanni_csv import parse_chavanni_csv
 from chavanni.core.ingest.pipeline import commit_import, preview_import
@@ -31,7 +30,6 @@ from chavanni.core.pans import pan_ids
 from chavanni.core.sgb import (
     effective_sgb_details,
     load_sgb_table,
-    sgb_accrued_interest,
 )
 from chavanni.mcp.server import create_mcp_server
 from tests.support.app import client_for as _client
@@ -532,7 +530,7 @@ def test_manual_epf_without_ticker_reuses_the_same_fund_by_name(tmp_path: Path) 
 
 
 # ---------------------------------------------------------------------------
-# SGB offline tranche table, clean price and user details (#22)
+# SGB offline tranche table and user details
 # ---------------------------------------------------------------------------
 
 
@@ -570,90 +568,7 @@ def test_sgb_table_has_all_tranches_and_details_come_from_it() -> None:
     assert unknown.coupon_pct == Decimal("5.50")
 
 
-def test_sgb_accrued_interest_hand_worked_and_clean_bhavcopy_price(tmp_path: Path) -> None:
-    details = effective_sgb_details(
-        "IN0020999994",
-        {"issue_date": "2024-01-01", "maturity_date": "2032-01-01", "face_value": "1000", "coupon_pct": "10"},
-    )
-    # 1 Jan -> 14 Mar 2024 = 31 + 29 + 13 = 73 days. 1000 * 10% * 73/365 = 20.00.
-    assert sgb_accrued_interest(details, date(2024, 3, 14)) == Decimal("20.00")
-    assert sgb_accrued_interest(details, date(2024, 1, 1)) == Decimal("0")
-    assert sgb_accrued_interest(details, date(2024, 7, 1)) == Decimal("0")
-
-    _cfg, conn = _setup(tmp_path)
-    with write_tx(conn):
-        acc = int(
-            conn.execute(
-                "INSERT INTO accounts (kind, institution, external_id, owner_pan, created_at) "
-                "VALUES ('demat', 'Broker', 'D1', ?, '2026-01-01')",
-                (PAN,),
-            ).lastrowid
-        )
-        unknown_id = int(
-            conn.execute(
-                "INSERT INTO instruments (kind, isin, ticker, name, metadata) VALUES "
-                "('sgb', 'IN0020999994', 'SGBUNK', 'Unknown SGB', ?)",
-                (json.dumps({"issue_date": "2024-01-01", "maturity_date": "2032-01-01", "face_value": "1000", "coupon_pct": "10"}),),
-            ).lastrowid
-        )
-        known_id = int(
-            conn.execute(
-                "INSERT INTO instruments (kind, isin, ticker, name) VALUES "
-                "('sgb', 'IN0020150085', 'SGBNOV23', '2015-I')"
-            ).lastrowid
-        )
-        for inst in (unknown_id, known_id):
-            conn.execute(
-                "INSERT INTO ledger_events (event_type, account_id, instrument_id, trade_date, quantity, "
-                "price, amount, fees, source_kind, dedup_key, created_at) "
-                "VALUES ('BUY', ?, ?, '2024-02-01', '10', '1000', '10000', '0', 'manual', ?, '2026-01-01')",
-                (acc, inst, f"sgb-{inst}"),
-            )
-    import io
-    import zipfile
-
-    csv_body = (
-        "TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,ClsPric,PrvsClsgPric\n"
-        "2024-03-14,2024-03-14,CM,NSE,STK,1,IN0020999994,SGBUNK,GB,1020.00,1019.00\n"
-        # 13 Jun 2016: last coupon 30 May 2016 = 14 days. 2684 * 2.75% * 14/365 = 2.83.
-        "2016-06-13,2016-06-13,CM,NSE,STK,2,IN0020150085,SGBNOV23,GB,3000.00,2999.00\n"
-    )
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("bhav.csv", csv_body)
-    # The known row's trade date predates the first file's date; inject each date separately.
-    for _d, row in (
-        ("2024-03-14", "2024-03-14,2024-03-14,CM,NSE,STK,1,IN0020999994,SGBUNK,GB,1020.00,1019.00\n"),
-        ("2016-06-13", "2016-06-13,2016-06-13,CM,NSE,STK,2,IN0020150085,SGBNOV23,GB,3000.00,2999.00\n"),
-    ):
-        b = io.BytesIO()
-        with zipfile.ZipFile(b, "w") as zf:
-            zf.writestr(
-                "bhav.csv",
-                "TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,ClsPric,PrvsClsgPric\n" + row,
-            )
-        sync_nse_bhavcopy(conn, zip_bytes=b.getvalue())
-    # Stored prices stay exactly as published; cleaning happens when loaded for use.
-    unknown_price = Decimal(
-        conn.execute("SELECT price FROM prices WHERE instrument_id = ? AND as_of = '2024-03-14'", (unknown_id,)).fetchone()[0]
-    )
-    known_price = Decimal(
-        conn.execute("SELECT price FROM prices WHERE instrument_id = ? AND as_of = '2016-06-13'", (known_id,)).fetchone()[0]
-    )
-    assert unknown_price == Decimal("1020.00")
-    assert known_price == Decimal("3000.00")
-    ledger = load_ledger(conn, as_of=date(2026, 6, 30))
-    loaded_unknown = ledger.prices_by_inst[unknown_id][0]
-    loaded_known = ledger.prices_by_inst[known_id][0]
-    assert loaded_unknown.price == Decimal("1000.00")
-    assert loaded_unknown.prev_close == Decimal("999.27")
-    assert loaded_known.price == Decimal("2997.17")
-    # 10 Jun 2016 (previous weekday): 2684 * 2.75% * 11/365 = 2.22 -> 2999 - 2.22 = 2996.78.
-    assert loaded_known.prev_close == Decimal("2996.78")
-    conn.close()
-
-
-def test_sgb_from_chavanni_csv_import_gets_issue_date_and_clean_price(tmp_path: Path) -> None:
+def test_sgb_from_chavanni_csv_import_gets_issue_details(tmp_path: Path) -> None:
     cfg, conn = _setup(tmp_path)
     raw = (
         "account,pan,kind,isin,ticker,name,event_type,trade_date,quantity,price,amount,fees\n"

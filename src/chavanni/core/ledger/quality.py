@@ -635,8 +635,6 @@ EPF_EMPLOYEE_AMOUNT_MISSING = "epf_employee_amount_missing"
 EPF_SPLIT_UNKNOWN = "epf_split_unknown"
 # An ignored bonus-stripping loss changes this gain or tax cost (issue #62).
 BONUS_STRIPPING = "bonus_stripping"
-# An SGB exchange price could not be cleaned because the coupon or issue details are missing.
-SGB_PRICE_ESTIMATED = "sgb_price_estimated"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1064,16 +1062,6 @@ _REASON_SPECS: dict[str, ReasonSpec] = {
         None,
         None,
     ),
-    SGB_PRICE_ESTIMATED: ReasonSpec(
-        SGB_PRICE_ESTIMATED,
-        "SGB price estimated",
-        "This gold bond's issue details or coupon are not known, so the accrued interest could not "
-        "be removed from the published price. The value is shown as published and is an estimate; "
-        "enter the bond's details on its holding.",
-        ESTIMATED,
-        "/holdings",
-        "Enter SGB details",
-    ),
     SEGREGATION_COST_UNVERIFIED: ReasonSpec(
         SEGREGATION_COST_UNVERIFIED,
         "Cost not verified",
@@ -1130,7 +1118,6 @@ REASON_ORDER: tuple[str, ...] = (
     NOT_EQUITY,
     UNKNOWN_CLASS,
     PARTIAL_DISCLOSURE,
-    SGB_PRICE_ESTIMATED,
     SEGREGATION_COST_UNVERIFIED,
 )
 _REASON_INDEX = {code: i for i, code in enumerate(REASON_ORDER)}
@@ -1157,7 +1144,6 @@ _NET_VALUE_CODES = frozenset(
         FD_BALANCE_ESTIMATED,
         UNITS_MISMATCH,
         POSSIBLE_DOUBLE_COUNT,
-        SGB_PRICE_ESTIMATED,
     }
 )
 _COST_CODES = frozenset(
@@ -1185,7 +1171,6 @@ _GAIN_CODES = frozenset(
         POSSIBLE_DOUBLE_COUNT,
         BONUS_STRIPPING,
         SEGREGATION_COST_UNVERIFIED,
-        SGB_PRICE_ESTIMATED,
     }
 )
 _REALIZED_CODES = frozenset(
@@ -1223,7 +1208,7 @@ _TAX_CODES = _REALIZED_CODES | frozenset(
 )
 # The snapshot tracking mode limits return coverage without creating a quality issue.
 _XIRR_CODES = (frozenset(RETURN_LEFT_OUT_LABELS) - {FD_SNAPSHOT_ONLY}) | frozenset(
-    {PRICE_STALE, CUSTOM_PRICE_OLD, FD_BALANCE_ESTIMATED, UNITS_MISMATCH, SGB_PRICE_ESTIMATED}
+    {PRICE_STALE, CUSTOM_PRICE_OLD, FD_BALANCE_ESTIMATED, UNITS_MISMATCH}
 )
 _TWR_CODES = (TWR_LEFT_OUT_REASONS - {FD_SNAPSHOT_ONLY}) | frozenset(
     {
@@ -1234,7 +1219,6 @@ _TWR_CODES = (TWR_LEFT_OUT_REASONS - {FD_SNAPSHOT_ONLY}) | frozenset(
         CUSTOM_PRICE_OLD,
         FD_BALANCE_ESTIMATED,
         UNITS_MISMATCH,
-        SGB_PRICE_ESTIMATED,
     }
 )
 FIGURE_REASON_CODES: dict[str, frozenset[str]] = {
@@ -2476,19 +2460,6 @@ def _mismatch_value(ledger, row) -> Decimal | None:
     return abs(diff) * pt.price / per_unit_factor(ledger, inst_id, row.as_of, ledger.as_of)
 
 
-def sgb_price_estimated_for(ledger, instrument_id: int, price_source: str | None) -> bool:
-    """Whether this SGB price came from an exchange and could not be cleaned (unknown details)."""
-    if price_source not in ("nse_bhavcopy", "yahoo_historical", "yahoo_nse"):
-        return False
-    inst = ledger.instruments.get(instrument_id)
-    if inst is None or inst.kind != "sgb":
-        return False
-    from chavanni.core.sgb import effective_sgb_details
-
-    details = effective_sgb_details(inst.isin, inst.metadata)
-    return not details.price_basis_known
-
-
 def lot_quality(
     ledger,
     lot,
@@ -2543,8 +2514,6 @@ def lot_quality(
             and price_is_stale(kind, price_date, ledger.as_of, staleness_days=staleness_days)
         ):
             reasons.append(make_reason(PRICE_STALE, value=value))
-        if sgb_price_estimated_for(ledger, lot.instrument_id, price_source):
-            reasons.append(make_reason(SGB_PRICE_ESTIMATED, value=value))
     if not lot.cost_known:
         lot_fx_missing = getattr(lot, "cost_fx_missing_date", None)
         if lot_fx_missing is not None:
@@ -3301,8 +3270,6 @@ def holding_quality(
                         detail=f"{_REASON_SPECS[PRICE_STALE].explanation}{stopped_trading}",
                     )
                 )
-        if price is not None and sgb_price_estimated_for(ledger, h.instrument_id, price_source):
-            reasons.append(make_reason(SGB_PRICE_ESTIMATED, value=market_value))
 
     # Event/disposal reasons come from the same rule as returns_left_out(), never a second scan.
     from chavanni.core.analytics.returns import returns_left_out

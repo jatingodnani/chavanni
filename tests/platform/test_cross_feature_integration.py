@@ -232,10 +232,10 @@ def test_settings_apis_income_and_autocomplete(tmp_path: Path) -> None:
     assert sgb_hits.status_code == 200
     assert [
         (item["name"], item["kind"], item["latest_price"]) for item in sgb_hits.json()
-    ] == [("Mislabeled SGB 2015", "sgb", "4981.60")]
+    ] == [("Mislabeled SGB 2015", "sgb", "5000")]
     unfiltered_sgb = client.get("/api/instruments/search", params={"q": "Mislabeled SGB"})
     assert unfiltered_sgb.json()[0]["kind"] == "sgb"
-    assert unfiltered_sgb.json()[0]["latest_price"] == "4981.60"
+    assert unfiltered_sgb.json()[0]["latest_price"] == "5000"
     fof_hits = client.get(
         "/api/instruments/search", params={"q": "Mislabeled FoF", "kind": "mutual_fund"}
     )

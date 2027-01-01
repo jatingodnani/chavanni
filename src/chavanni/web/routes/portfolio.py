@@ -146,10 +146,7 @@ from chavanni.core.pans import pan_id_for as _pan_id_for
 from chavanni.core.review_queue import ReviewQueueError, propose_same_security
 from chavanni.core.secrets import mask_pran
 from chavanni.core.settings import effective_staleness_days
-from chavanni.core.sgb import (
-    clean_sgb_exchange_prices,
-    tranche_for_isin,
-)
+from chavanni.core.sgb import tranche_for_isin
 from chavanni.core.tax.bonus_stripping import (
     statement_bonus_credit_prefills,
     statement_bonus_difference_notes,
@@ -896,7 +893,6 @@ def get_holding_detail(
                     as_of=p.as_of.isoformat(),
                     price=_s(px_val) or "0.00",
                     source=p.source,
-                    sgb_price_estimated=p.sgb_price_estimated,
                 )
             )
         cas = _corporate_action_dtos(
@@ -3118,16 +3114,7 @@ def search_instruments(
             and str(r["price_source"] or "") in INDIAN_EQUITY_PRICE_SOURCES
         ):
             return None
-        price = Decimal(r["latest_price"])
-        if effective_kind == "sgb":
-            # The same clean price the holding shows, without the accrued coupon (#22).
-            cleaned, _estimated = clean_sgb_exchange_prices(
-                r["isin"],
-                json.loads(r["metadata"] or "{}"),
-                [(date.fromisoformat(r["price_as_of"]), r["price_source"], price, None)],
-            )
-            price = cleaned[0][0]
-        return str(price)
+        return str(Decimal(r["latest_price"]))
 
     like = f"%{q.strip()}%"
     qn = q.strip().upper()
@@ -3163,7 +3150,7 @@ def search_instruments(
     query_sql = f"""
         SELECT i.id, i.kind, i.isin, i.amfi_code, i.ticker, i.exchange, i.name, i.plan_type,
                i.category, i.sub_category, i.currency, i.metadata,
-               p.price AS latest_price, p.as_of AS price_as_of, p.source AS price_source
+               p.price AS latest_price, p.source AS price_source
         FROM instruments i
         LEFT JOIN prices p ON p.rowid = (
             SELECT q.rowid FROM prices q

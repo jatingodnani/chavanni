@@ -1370,10 +1370,6 @@ def test_new_epf_and_sgb_reasons_appear_with_working_links(tmp_path: Path) -> No
     # EPF interest with no contribution/balance on record: split unknown.
     epf2 = _inst(conn, kind="epf", isin=None, ticker="EPF-B", name="EPF No Split")
     _event(conn, acc, epf2, "INTEREST", "2026-03-31", "1", "1", "10000.00")
-    # SGB with unknown issue details and an exchange price -> estimated price reason.
-    sgb = _inst(conn, kind="sgb", isin="IN0020999999", ticker="SGBUNK", name="Unknown SGB")
-    _event(conn, acc, sgb, "BUY", "2024-02-01", "10", "1000", "10000.00")
-    _price(conn, sgb, "2026-12-17", "1020", source="nse_bhavcopy")
     demat = _account(conn, PAN_A, "DEMAT-SGB", kind="demat")
     demat_sgb = _inst(conn, kind="sgb", isin="IN0020888888", ticker="SGBDMT", name="Demat SGB")
     _event(conn, demat, demat_sgb, "BUY", "2024-02-01", "10", "1000", "10000.00")
@@ -1401,11 +1397,6 @@ def test_new_epf_and_sgb_reasons_appear_with_working_links(tmp_path: Path) -> No
         assert split_item["value"] == "10000.00"
         assert split_item["link_path"].startswith("/holdings?")
         assert f"instrument={epf2}" in split_item["link_path"]
-
-        sgb_item = next(i for i in by_code["sgb_price_estimated"] if i["subject"] == "Unknown SGB")
-        assert sgb_item["value"] == "10200.00"
-        assert sgb_item["link_path"].startswith("/holdings?")
-        assert f"instrument={sgb}" in sgb_item["link_path"]
 
         reading = next(
             i for i in by_code["holding_period_unverified"] if i["subject"] == "Demat SGB"

@@ -1,4 +1,4 @@
-"""Offline Sovereign Gold Bond tranche table and clean-price helpers (issue #22).
+"""Offline Sovereign Gold Bond tranche table and issue details.
 
 The tranche details live in `sgb_tranches.csv`, shipped inside the package, keyed by ISIN. They are
 worked out from the ISIN whenever needed and are not copied into the database. An instrument's own
@@ -6,8 +6,8 @@ worked out from the ISIN whenever needed and are not copied into the database. A
 entered), so the built-in table wins wherever it has a value.
 
 The NSE capital-market circular CMTR/32540 (9 June 2016) says trading in Sovereign Gold Bonds is
-"inclusive of accrued interest i.e. dirty price". NSE Bhavcopy closes are therefore dirty and the
-accrued coupon since the last half-yearly coupon date is taken out of the close.
+"inclusive of accrued interest i.e. dirty price". Purchase costs and sale proceeds include it too, so
+holdings are valued at the published close as it is, with no accrued coupon taken out.
 """
 
 from __future__ import annotations
@@ -16,17 +16,12 @@ import csv
 import io
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from importlib.resources import files
 
-from chavanni.core.clock import add_months
-
 ZERO = Decimal("0")
-# Exchange-published prices for SGBs are dirty (they include accrued coupon); a user-typed price
-# (source "manual") or a trade price is not cleaned.
-EXCHANGE_PRICE_SOURCES = frozenset({"nse_bhavcopy", "yahoo_historical", "yahoo_nse"})
 # Only series 2015-I is the Sovereign Gold Bond Scheme, 2015 (the later FY 2015-16 tranches were
 # notified under separate titles; issue #23 fix round).
 SGB_2015_SCHEME_SERIES = frozenset({"2015-I"})
@@ -68,14 +63,6 @@ class SgbDetails:
         return all(
             value is not None
             for value in (self.issue_date, self.maturity_date, self.face_value, self.coupon_pct)
-        )
-
-    @property
-    def price_basis_known(self) -> bool:
-        """Whether accrued coupon can be worked out (issue date, face value and coupon known)."""
-        return all(
-            value is not None
-            for value in (self.issue_date, self.face_value, self.coupon_pct)
         )
 
     @property
@@ -211,102 +198,3 @@ def effective_sgb_details(
         coupon_pct=user["coupon_pct"],
         has_user_details=bool(user["has_user_details"]),
     )
-
-
-def sgb_accrued_interest(details: SgbDetails, on_date: date) -> Decimal:
-    """Accrued half-yearly coupon in the dirty price on `on_date`, rounded to paise.
-
-    Zero when the details are incomplete (use `price_basis_known` to tell an unknown basis from
-    a known zero), on/before the issue date, on a coupon date, or after maturity. Day count is
-    actual days since the last half-yearly coupon date over 365, the convention the existing SGB
-    clean-price calculation used.
-    """
-
-    issue = details.issue_date
-    face = details.face_value
-    coupon = details.coupon_pct
-    if issue is None or face is None or coupon is None or face <= ZERO or coupon < ZERO:
-        return ZERO
-    if on_date <= issue:
-        return ZERO
-    if details.maturity_date is not None and on_date > details.maturity_date:
-        return ZERO
-    months = (on_date.year - issue.year) * 12 + (on_date.month - issue.month)
-    half_years = max(0, months // 6)
-    last_coupon = add_months(issue, half_years * 6)
-    while last_coupon > on_date and half_years > 0:
-        half_years -= 1
-        last_coupon = add_months(issue, half_years * 6)
-    while add_months(issue, (half_years + 1) * 6) <= on_date:
-        half_years += 1
-        last_coupon = add_months(issue, half_years * 6)
-    days = (on_date - last_coupon).days
-    if days <= 0:
-        return ZERO
-    return (face * coupon / Decimal("100") * Decimal(days) / Decimal("365")).quantize(
-        Decimal("0.01")
-    )
-
-
-def sgb_clean_price(details: SgbDetails, close_price: Decimal, on_date: date) -> tuple[Decimal, bool]:
-    """Published price less accrued coupon, and whether the clean basis is known.
-
-    When the issue date, face value or coupon is missing, the accrued coupon is unknown: the price
-    stays as published and the caller labels it estimated.
-    """
-
-    if not details.price_basis_known:
-        return close_price, False
-    accrued = sgb_accrued_interest(details, on_date)
-    if accrued > ZERO and close_price > accrued:
-        return close_price - accrued, True
-    return close_price, True
-
-
-def previous_weekday(on_date: date) -> date:
-    """The weekday before `on_date` (Monday goes back to Friday)."""
-
-    day = on_date - timedelta(days=1)
-    while day.weekday() >= 5:
-        day -= timedelta(days=1)
-    return day
-
-
-def clean_sgb_exchange_prices(
-    isin: str | None,
-    metadata: Mapping[str, object] | None,
-    points: list[tuple[date, str, Decimal, Decimal | None]],
-) -> tuple[list[tuple[Decimal, Decimal | None]], bool]:
-    """Clean every exchange price row of one SGB in one place, when prices are loaded for use.
-
-    `points` are `(as_of, source, price, prev_close)` sorted by date. Rows from non-exchange
-    sources (a user-typed price) are returned unchanged. For an exchange row the close is cleaned
-    with accrued coupon up to its own date and `prev_close` with accrued coupon up to the previous
-    trading day: the newest earlier exchange price held for the bond within 7 days, else the
-    previous weekday. Returns cleaned `(price, prev_close)` pairs and whether any exchange row has
-    an unknown clean basis (coupon/details missing).
-    """
-
-    details = effective_sgb_details(isin, metadata)
-    known = details.price_basis_known
-    exchange_dates = sorted(
-        {d for d, source, _price, _prev in points if source in EXCHANGE_PRICE_SOURCES}
-    )
-    out: list[tuple[Decimal, Decimal | None]] = []
-    estimated = False
-    for on_date, source, price, prev_close in points:
-        if source not in EXCHANGE_PRICE_SOURCES:
-            out.append((price, prev_close))
-            continue
-        if not known:
-            estimated = True
-            out.append((price, prev_close))
-            continue
-        clean_close, _ = sgb_clean_price(details, price, on_date)
-        clean_prev = prev_close
-        if prev_close is not None:
-            earlier = [d for d in exchange_dates if d < on_date and (on_date - d).days <= 7]
-            prev_date = max(earlier) if earlier else previous_weekday(on_date)
-            clean_prev, _ = sgb_clean_price(details, prev_close, prev_date)
-        out.append((clean_close, clean_prev))
-    return out, estimated
