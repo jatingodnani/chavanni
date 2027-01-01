@@ -224,6 +224,29 @@ def test_a_renewed_deposit_does_not_inherit_the_choice(app, reopened_on):
     assert payout(client, fd) == "at_maturity"
 
 
+@pytest.mark.parametrize("how", ["transaction", "edit"])
+@pytest.mark.parametrize(("day", "kept"), [("2027-12-30", True), (MATURITY, False), ("2028-01-05", False)])
+def test_moving_the_maturity_date_is_a_renewal_only_once_matured(app, monkeypatch, how, day, kept):
+    _cfg, _conn, client = app
+    fd = open_fd(client)
+    choose(client, fd)
+    on(monkeypatch, date.fromisoformat(day))
+    if how == "transaction":
+        move(client, fd, "INTEREST", day, "10000", fd_maturity_date="2030-12-31")
+    else:
+        assert patch(client, fd, maturity_date="2030-12-31").status_code == 200
+    assert payout(client, fd) == ("at_maturity" if kept else None)
+
+
+def test_a_same_day_renewal_after_tax_drops_the_choice(app):
+    _cfg, _conn, client = app
+    fd = open_fd(client, day="2023-01-01")
+    choose(client, fd)
+    for event_type, amount in (("INTEREST", "7000"), ("WITHDRAWAL", "56300"), ("CONTRIBUTION", "56300")):
+        move(client, fd, event_type, "2025-06-01", amount)
+    assert payout(client, fd) is None
+
+
 def test_a_renewal_imported_from_csv_drops_the_choice(app):
     cfg, conn, client = app
     fd = open_fd(client, "FD-A", day="2023-01-01")

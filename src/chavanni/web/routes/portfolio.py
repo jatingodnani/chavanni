@@ -69,10 +69,10 @@ from chavanni.core.ledger.fixed_deposits import (
     find_deposit,
     fixed_deposit_terms,
     interest_payout,
+    kept_payout,
     masked_reference,
     payout_for_current_cycle,
     set_deposit_terms,
-    stored_payout,
     validate_maturity_date,
 )
 from chavanni.core.ledger.fmv_2018 import USER_SOURCE as FMV_USER_SOURCE
@@ -1109,7 +1109,7 @@ def update_fixed_deposit(
                     "A deposit with this reference or unnumbered name already exists in this account."
                 )
             if "interest_payout" not in body.model_fields_set:
-                payout = stored_payout(previous)
+                payout = kept_payout(previous, terms.get("maturity_date"), today=today_ist())
                 applies = bool(payout) and interest_payout(load_ledger(conn), instrument_id) is not None
             elif body.interest_payout is not None:
                 payout = payout_for_current_cycle(load_ledger(conn), instrument_id, body.interest_payout)
@@ -2506,7 +2506,8 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
                                 body.fd_maturity_date if body.fd_maturity_date else previous.get("maturity_date"),
                             )
                             validate_maturity_date(merged.get("maturity_date"), first_day)
-                            set_deposit_terms(conn, inst, {**merged, **stored_payout(previous)})
+                            kept = kept_payout(previous, merged.get("maturity_date"), today=today_ist())
+                            set_deposit_terms(conn, inst, {**merged, **kept})
                     else:
                         validate_maturity_date(terms.get("maturity_date"), min(trade_dates))
                         inst_id = create_deposit(conn, inst_name, terms)

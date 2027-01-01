@@ -329,8 +329,9 @@ def _replay_cycles(events: Iterable[LedgerEvent]) -> _Replay:
             if ev.event_type in amounts:
                 amounts[ev.event_type] += ev.amount
         # A same-day renewal never shows a zero balance, because contributions replay before
-        # withdrawals. The day's withdrawals covering everything held before it gives it away.
-        paid_out = bal > 0 and amounts["WITHDRAWAL"] >= bal + amounts["INTEREST"]
+        # withdrawals. The day's withdrawals covering everything held before it gives it away, even
+        # when tax was kept back from that day's interest.
+        paid_out = bal > 0 and amounts["WITHDRAWAL"] >= bal
         if amounts["CONTRIBUTION"] and (closed or paid_out):
             starts.append(day)
             closed = False
@@ -395,9 +396,13 @@ def interest_payout(ledger: Ledger, instrument_id: int, *, as_of: date | None = 
     return PAYOUT_AT_MATURITY
 
 
-def stored_payout(terms: Mapping[str, str]) -> dict[str, str]:
-    """The saved payout keys, for callers that rebuild the terms."""
-    return {key: terms[key] for key in (_PAYOUT_KEY, _PAYOUT_FROM_KEY) if key in terms}
+def kept_payout(previous: Mapping[str, str], maturity: str | None, *, today: date) -> dict[str, str]:
+    """The saved payout keys to carry over when the terms are rebuilt with `maturity`."""
+    matured, renewed_to = _saved_date(previous.get("maturity_date")), _saved_date(maturity)
+    # A later maturity date on a deposit that has already matured is a renewal in place.
+    if matured is not None and renewed_to is not None and matured <= today and renewed_to > matured:
+        return {}
+    return {key: previous[key] for key in (_PAYOUT_KEY, _PAYOUT_FROM_KEY) if key in previous}
 
 
 def payout_for_current_cycle(ledger: Ledger, instrument_id: int, payout: str) -> dict[str, str]:
