@@ -16,6 +16,7 @@ Download the [latest release](https://github.com/shantanugoel/chavanni/releases/
 
 Chavanni opens your normal web browser already signed in. A menu bar icon stays running with quick actions for **Open Chavanni**, **Back up now**, **Start at login**, update notifications, **Open Data Folder**, and **Quit**.
 
+- **No menu bar icon?** On macOS 26 or later, open **System Settings → Menu Bar** and turn on Chavanni under **Allow in the Menu Bar**. If it's already on, turn it off and on again. Until the icon is back, open Chavanni from Applications to get to the browser page.
 - **Uninstalling:** quit Chavanni and drag `Chavanni.app` to the Trash. Your portfolio database, backups, and settings stay untouched in `~/.local/share/chavanni` and `~/.config/chavanni`.
 - **Architecture note:** Intel Macs are not supported by the packaged DMG (use a direct source install instead).
 
