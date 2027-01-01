@@ -200,6 +200,8 @@ def test_invalid_payout_choices_are_refused(app):
     assert payout(client, fd) == "monthly"
     assert patch(client, fd, interest_payout="quarterly").status_code == 200
     assert payout(client, fd) == "quarterly"
+    assert patch(client, fd, interest_payout="weekly").status_code == 400
+    assert payout(client, fd) == "quarterly"
     assert patch(client, fd, interest_payout="at_maturity").status_code == 400
     assert patch(client, fd, maturity_date=MATURITY, interest_payout="at_maturity").status_code == 200
     assert patch(client, fd, maturity_date=None).status_code == 400

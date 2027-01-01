@@ -88,6 +88,6 @@ describe("FixedDepositDetails interest payout", () => {
         onChanged={async () => {}}
       />,
     );
-    expect(screen.queryByText("Interest payout")).toBeNull();
+    expect(screen.queryByText("When bank credits interest")).toBeNull();
   });
 });
