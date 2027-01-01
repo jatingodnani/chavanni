@@ -10,6 +10,10 @@ const NON_MODAL_QUERY = "(min-width: 1440px)";
 const TYPED_FIELDS =
   'form textarea, form input:not([type="search"]):not([type="checkbox"]):not([type="radio"])';
 
+// A box that fills itself in says in `data-typed` what the person entered; the rest is their value.
+const typedText = (field: HTMLInputElement | HTMLTextAreaElement) =>
+  field.dataset.typed ?? field.value;
+
 let askBeforeLeaving: {
   wouldAsk: () => boolean;
   ask: (leave: () => void) => void;
@@ -58,7 +62,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
   const hasTyped = () =>
     [...startValues.current].some(
-      ([field, start]) => field.isConnected && field.value !== start
+      ([field, start]) => field.isConnected && typedText(field) !== start
     );
   const askThen = (leave: () => void) => {
     if (hasTyped()) setLeaving({ leave });
@@ -107,7 +111,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           if (!field.matches(TYPED_FIELDS)) return;
           const input = field as HTMLInputElement | HTMLTextAreaElement;
           lastField.current = input;
-          if (!startValues.current.has(input)) startValues.current.set(input, input.value);
+          if (!startValues.current.has(input)) startValues.current.set(input, typedText(input));
         }}
         className="cv-panel-slide fixed top-header bottom-0 right-0 z-(--z-panel) w-full sm:w-[448px] min-[1440px]:sticky min-[1440px]:top-[var(--cv-top-bar,53px)] min-[1440px]:h-[calc(100vh-var(--cv-top-bar,53px))] min-[1440px]:z-auto min-[1440px]:shrink-0 bg-surface-raised border-l border-rule-strong shadow-raised flex flex-col outline-none"
       >

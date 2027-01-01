@@ -1,4 +1,4 @@
-"""Fix round for PR #127 (issues #22 and #63): clean SGB prices on load, unknown/known EPF splits,
+"""Fix round for PR #127 (issues #22 and #63): published SGB prices, unknown/known EPF splits,
 opening-balance taxable part, one PAN limit, quality per instrument, CSV status and link fixes.
 All PANs, names, accounts and statements are made up.
 """
@@ -30,15 +30,9 @@ from chavanni.core.ledger.models import FyInterestSplit
 from chavanni.core.ledger.quality import (
     EPF_EMPLOYEE_AMOUNT_MISSING,
     EPF_SPLIT_UNKNOWN,
-    SGB_PRICE_ESTIMATED,
 )
 from chavanni.core.pans import pan_ids
-from chavanni.core.sgb import (
-    clean_sgb_exchange_prices,
-    effective_sgb_details,
-    sgb_accrued_interest,
-    sgb_clean_price,
-)
+from chavanni.core.sgb import effective_sgb_details
 from tests.support.app import client_for as _client
 
 PAN = "QQQQQ1111Q"
@@ -167,123 +161,62 @@ def _manual_epf(client: TestClient, **overrides: object):
 
 
 # ---------------------------------------------------------------------------
-# 1. Gold bond prices: stored raw for every exchange source, cleaned only when loaded
+# 1. Gold bond prices: the published close is stored and used as it is
 # ---------------------------------------------------------------------------
 
 
-def test_sgb_exchange_prices_are_stored_raw_and_cleaned_once_at_load(tmp_path: Path) -> None:
-    _cfg, conn = _setup(tmp_path)
+def test_sgb_is_valued_at_the_published_close(tmp_path: Path) -> None:
+    cfg, conn = _setup(tmp_path)
     acc = _account(conn)
-    feb = _instrument(conn, "sgb", "SGB 2.50% Feb 2032", isin="IN0020230184", ticker="SGBFEB32IV")
-    sep = _instrument(conn, "sgb", "SGB 2.50% Sep 2028", isin="IN0020200195", ticker="SGBSEP28VI")
-    for inst in (feb, sep):
-        _event(conn, acc, inst, "BUY", "2026-12-01", "100000", quantity="10", price="10000")
+    # Both bonds are between coupon dates, so their published closes include accrued coupon.
+    inst = _instrument(conn, "sgb", "SGB 2.50% Jan 2030", isin="IN0020210236", ticker="SGBJAN30IX")
+    flat = _instrument(conn, "sgb", "SGB 2.50% Sep 2028", isin="IN0020200195", ticker="SGBSEP28VI")
+    _event(conn, acc, inst, "BUY", "2026-12-18", "123494.40", quantity="10", price="12349.44")
+    _event(conn, acc, flat, "BUY", "2026-12-01", "150000", quantity="10", price="15000")
     sync_nse_bhavcopy(
         conn,
         zip_bytes=_bhavcopy(
             [
-                "2026-12-18,2026-12-18,CM,NSE,STK,1,IN0020230184,SGBFEB32IV,GB,13500.00,13400.00",
+                "2026-12-18,2026-12-18,CM,NSE,STK,1,IN0020210236,SGBJAN30IX,GB,12349.44,12400.05",
                 "2026-12-18,2026-12-18,CM,NSE,STK,2,IN0020200195,SGBSEP28VI,GB,15000.00,15000.00",
             ]
         ),
     )
-    # What the source published is stored unchanged.
-    raw = {
-        r["isin"]: (Decimal(r["price"]), Decimal(r["prev_close"]))
-        for r in conn.execute(
-            "SELECT i.isin, p.price, p.prev_close FROM prices p JOIN instruments i ON i.id = p.instrument_id"
-        )
-    }
-    assert raw["IN0020230184"] == (Decimal("13500.00"), Decimal("13400.00"))
-    assert raw["IN0020200195"] == (Decimal("15000.00"), Decimal("15000.00"))
-
     ledger = load_ledger(conn, as_of=TODAY)
     holdings = {h.isin: h for h in compute_holdings(ledger, replay_lots(ledger), pan=PAN)}
-    # SGBFEB32IV: 2026-12-18 accrued = 51.05, 2026-12-17 accrued = 50.62.
-    # close 13500 -> 13448.95; prev 13400 -> 13349.38; 10 units -> +995.70.
-    h = holdings["IN0020230184"]
-    assert h.latest_price == Decimal("13448.95")
-    assert h.prev_close == Decimal("13349.38")
-    assert h.day_change == Decimal("995.70")
-    assert h.market_value == Decimal("134489.50")
-    # SGBSEP28VI flat dirty 15000/15000: 2026-12-18 accrued 35.40, 17 Dec 35.05.
-    # Clean 14964.60 vs 14964.95, 10 units -> -3.50 (near zero, not -3505).
-    h2 = holdings["IN0020200195"]
-    assert h2.latest_price == Decimal("14964.60")
-    assert h2.prev_close == Decimal("14964.95")
-    assert h2.day_change == Decimal("-3.50")
-    # A 30-rupee dirty rise on the same flat previous close is about +3000 clean on 100 units.
-    sync_nse_bhavcopy(
-        conn,
-        zip_bytes=_bhavcopy(
-            ["2026-12-18,2026-12-18,CM,NSE,STK,2,IN0020200195,SGBSEP28VI,GB,15030.00,15000.00"]
-        ),
-    )
-    ledger_rise = load_ledger(conn, as_of=TODAY)
-    h2_rise = {
-        h.isin: h for h in compute_holdings(ledger_rise, replay_lots(ledger_rise), pan=PAN)
-    }["IN0020200195"]
-    assert h2_rise.latest_price == Decimal("14994.60")
-    assert h2_rise.prev_close == Decimal("14964.95")
-    assert (h2_rise.latest_price - h2_rise.prev_close) * 100 == Decimal("2965.00")
+    bought_at_close = holdings["IN0020210236"]
+    assert bought_at_close.latest_price == Decimal("12349.44")
+    assert bought_at_close.prev_close == Decimal("12400.05")
+    assert bought_at_close.market_value == Decimal("123494.40")
+    assert bought_at_close.unrealized_gain == Decimal("0")
+    assert bought_at_close.day_change == Decimal("-506.10")
+    assert holdings["IN0020200195"].day_change == Decimal("0")
 
-    # Same close and previous close: only the one-day accrued coupon shows, -4.30 on 10 units.
-    sync_nse_bhavcopy(
-        conn,
-        zip_bytes=_bhavcopy(
-            ["2026-12-18,2026-12-18,CM,NSE,STK,1,IN0020230184,SGBFEB32IV,GB,13400.00,13400.00"]
-        ),
-    )
-    ledger2 = load_ledger(conn, as_of=TODAY)
-    h3 = {h.isin: h for h in compute_holdings(ledger2, replay_lots(ledger2), pan=PAN)}["IN0020230184"]
-    assert h3.latest_price == Decimal("13348.95")
-    assert h3.prev_close == Decimal("13349.38")
-    assert h3.day_change == Decimal("-4.30")
-
-    # A user-typed price is not an exchange price and is not cleaned.
-    with write_tx(conn):
-        conn.execute(
-            "INSERT INTO prices (instrument_id, as_of, source, price, prev_close, currency) "
-            "VALUES (?, '2026-12-16', 'manual', '13500.00', NULL, 'INR')",
-            (feb,),
-        )
-    ledger3 = load_ledger(conn, as_of=TODAY)
-    manual_pt = next(
-        p for p in ledger3.prices_by_inst[feb] if p.source == "manual" and p.as_of == date(2026, 12, 16)
-    )
-    assert manual_pt.price == Decimal("13500.00")
-    assert manual_pt.sgb_price_estimated is False
+    with _client(cfg, conn) as client:
+        detail = client.get(f"/api/holdings/{inst}?pan_id={_pid(conn)}").json()
+        assert detail["holding"]["latest_price"] == "12349.44"
+        assert [p["price"] for p in detail["price_history"]] == ["12349.44"]
     conn.close()
 
 
-def test_sgb_yahoo_historical_prices_use_the_same_cleaning_basis(tmp_path: Path) -> None:
+@pytest.mark.parametrize("source", ["yahoo_historical", "yahoo_nse", "manual"])
+def test_sgb_prices_from_other_sources_are_used_unchanged(tmp_path: Path, source: str) -> None:
     _cfg, conn = _setup(tmp_path)
     acc = _account(conn)
     inst = _instrument(conn, "sgb", "SGB 2.50% Feb 2032", isin="IN0020230184", ticker="SGBFEB32IV")
     _event(conn, acc, inst, "BUY", "2026-12-01", "100000", quantity="10", price="10000")
     with write_tx(conn):
-        for day, close, prev in (
-            ("2026-12-17", "15000", "15000"),
-            ("2026-12-18", "15000", "15000"),
-        ):
-            conn.execute(
-                "INSERT INTO prices (instrument_id, as_of, source, price, prev_close, currency) "
-                "VALUES (?, ?, 'yahoo_historical', ?, ?, 'INR')",
-                (inst, day, close, prev),
-            )
-    ledger = load_ledger(conn, as_of=TODAY)
-    p17, p18 = ledger.prices_by_inst[inst]
-    assert p17.price == Decimal("14949.38")  # 15000 - accrued to 17 Dec (50.62)
-    assert p17.prev_close == Decimal("14949.81")  # prev weekday 16 Dec accrued 50.19
-    assert p18.price == Decimal("14948.95")
-    # Previous close of 18 Dec is accrued to the newest earlier held exchange date, 17 Dec.
-    assert p18.prev_close == Decimal("14949.38")
+        conn.execute(
+            "INSERT INTO prices (instrument_id, as_of, source, price, prev_close, currency) "
+            "VALUES (?, '2026-12-18', ?, '15000', '14990', 'INR')",
+            (inst, source),
+        )
+    (point,) = load_ledger(conn, as_of=TODAY).prices_by_inst[inst]
+    assert (point.price, point.prev_close) == (Decimal("15000"), Decimal("14990"))
     conn.close()
 
 
-def test_sgb_details_saved_later_clean_existing_prices_and_missing_details_are_estimated(
-    tmp_path: Path,
-) -> None:
+def test_sgb_details_do_not_change_its_price_or_quality(tmp_path: Path) -> None:
     cfg, conn = _setup(tmp_path)
     acc = _account(conn)
     unknown_id = _instrument(conn, "sgb", "Unknown SGB", isin="IN0020999999", ticker="SGBUNK")
@@ -296,12 +229,10 @@ def test_sgb_details_saved_later_clean_existing_prices_and_missing_details_are_e
     )
     with _client(cfg, conn) as client:
         holding = client.get(f"/api/holdings?pan_id={_pid(conn)}").json()[0]
-        assert holding["latest_price"] == "13500.00"  # as published until details are known
-        assert holding["quality"]["state"] == "estimated"
-        assert any(r["code"] == SGB_PRICE_ESTIMATED for r in holding["quality"]["reasons"])
+        assert holding["latest_price"] == "13500.00"
+        assert [r["code"] for r in holding["quality"]["reasons"]] == ["holding_period_unverified"]
         assert holding["sgb_details"]["has_user_details"] is False
         assert holding["sgb_details"]["can_edit"] is True
-        # Save details without a new sync: stored price stays raw, loaded figures become clean.
         patch = client.patch(
             f"/api/instruments/{unknown_id}/sgb-details",
             json={
@@ -315,18 +246,9 @@ def test_sgb_details_saved_later_clean_existing_prices_and_missing_details_are_e
         assert patch.status_code == 200, patch.text
         assert patch.json()["has_user_details"] is True
         held = client.get(f"/api/holdings/{unknown_id}?pan_id={_pid(conn)}").json()["holding"]
-        assert held["latest_price"] == "13448.95"
-        assert held["day_change"] == "995.70"
-        assert not any(
-            r["code"] == SGB_PRICE_ESTIMATED for r in held["quality"]["reasons"]
-        )
-        stored = Decimal(
-            conn.execute(
-                "SELECT price FROM prices WHERE instrument_id = ? AND as_of = '2026-12-18'",
-                (unknown_id,),
-            ).fetchone()[0]
-        )
-        assert stored == Decimal("13500.00")
+        assert held["latest_price"] == "13500.00"
+        assert held["day_change"] == "1000.00"
+        assert held["quality"] == holding["quality"]
         # Coupon 0 is valid (no arbitrary upper limit either).
         zero = client.patch(
             f"/api/instruments/{unknown_id}/sgb-details",
@@ -335,11 +257,6 @@ def test_sgb_details_saved_later_clean_existing_prices_and_missing_details_are_e
         )
         assert zero.status_code == 200
         assert Decimal(zero.json()["coupon_pct"]) == Decimal("0")
-        held_zero = client.get(f"/api/holdings/{unknown_id}?pan_id={_pid(conn)}").json()["holding"]
-        assert held_zero["latest_price"] == "13500.00"
-        assert not any(
-            r["code"] == SGB_PRICE_ESTIMATED for r in held_zero["quality"]["reasons"]
-        )
         high = client.patch(
             f"/api/instruments/{unknown_id}/sgb-details",
             json={"coupon_pct": "20"},
@@ -353,7 +270,6 @@ def test_sgb_details_saved_later_clean_existing_prices_and_missing_details_are_e
                 headers=ORIGIN,
             )
             assert bad.status_code == 400, bad_coupon
-        # Clearing the coupon makes the clean basis unknown again -> estimated, raw price.
         cleared = client.patch(
             f"/api/instruments/{unknown_id}/sgb-details",
             json={"coupon_pct": ""},
@@ -361,10 +277,6 @@ def test_sgb_details_saved_later_clean_existing_prices_and_missing_details_are_e
         )
         assert cleared.status_code == 200
         assert cleared.json()["coupon_pct"] is None
-        held_est = client.get(f"/api/holdings/{unknown_id}?pan_id={_pid(conn)}").json()["holding"]
-        assert held_est["latest_price"] == "13500.00"
-        assert held_est["quality"]["state"] == "estimated"
-        assert any(r["code"] == SGB_PRICE_ESTIMATED for r in held_est["quality"]["reasons"])
     conn.close()
 
 
@@ -375,10 +287,6 @@ def test_sgb_missing_coupon_is_never_assumed_to_be_2_5() -> None:
     )
     assert details.coupon_pct is None
     assert not details.complete
-    assert not details.price_basis_known
-    assert sgb_accrued_interest(details, date(2024, 3, 14)) == Decimal("0")
-    price, known = sgb_clean_price(details, Decimal("1020"), date(2024, 3, 14))
-    assert price == Decimal("1020") and known is False
     zero = effective_sgb_details(
         "IN0020999999",
         {
@@ -389,17 +297,6 @@ def test_sgb_missing_coupon_is_never_assumed_to_be_2_5() -> None:
         },
     )
     assert zero.coupon_pct == Decimal("0")
-    assert zero.price_basis_known is True
-    assert clean_sgb_exchange_prices(
-        "IN0020999999",
-        {
-            "issue_date": "2024-01-01",
-            "maturity_date": "2032-01-01",
-            "face_value": "1000",
-            "coupon_pct": "0",
-        },
-        [(date(2024, 3, 14), "nse_bhavcopy", Decimal("1020"), Decimal("1019"))],
-    ) == ([(Decimal("1020"), Decimal("1019"))], False)
 
 
 # ---------------------------------------------------------------------------
@@ -1017,7 +914,7 @@ def test_epf_interest_before_april_2021_is_exempt_even_without_a_balance(tmp_pat
     assert (later.taxable_interest, later.exempt_interest) == (Decimal("0.00"), Decimal("8000.00"))
 
 
-def test_search_shows_the_clean_gold_bond_price_and_a_zero_face_value_is_refused(
+def test_search_shows_the_published_gold_bond_price_and_a_zero_face_value_is_refused(
     tmp_path: Path,
 ) -> None:
     cfg, conn = _setup(tmp_path)
@@ -1036,8 +933,8 @@ def test_search_shows_the_clean_gold_bond_price_and_a_zero_face_value_is_refused
             r for r in client.get("/api/instruments/search?q=Gold").json() if r["id"] == inst
         ]
         (holding,) = client.get("/api/holdings").json()
-        assert Decimal(found["latest_price"]).quantize(Decimal("0.01")) == Decimal("13448.95")
-        assert Decimal(holding["latest_price"]).quantize(Decimal("0.01")) == Decimal("13448.95")
+        assert Decimal(found["latest_price"]).quantize(Decimal("0.01")) == Decimal("13500.00")
+        assert Decimal(holding["latest_price"]).quantize(Decimal("0.01")) == Decimal("13500.00")
         bad = client.patch(
             f"/api/instruments/{unknown}/sgb-details", json={"face_value": "0"}, headers=ORIGIN
         )

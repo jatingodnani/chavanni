@@ -153,7 +153,7 @@ def _extract_csv_from_zip(zip_bytes: bytes) -> str:
 
 
 def _upsert_price(conn: sqlite3.Connection, inst_id: int, r: BhavcopyRow) -> None:
-    """Store the NSE close and previous close exactly as published; cleaning happens on load."""
+    """Store the NSE close and previous close exactly as published."""
     conn.execute(
         """
         INSERT INTO prices (instrument_id, as_of, source, price, prev_close, currency)
