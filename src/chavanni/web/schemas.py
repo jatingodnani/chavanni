@@ -1513,7 +1513,7 @@ class FixedDepositDto(BaseModel):
     reference_masked: str | None
     rate_pct: str | None
     maturity_date: str | None
-    interest_payout: Literal["at_maturity"] | None = Field(
+    interest_payout: Literal["monthly", "quarterly", "at_maturity"] | None = Field(
         default=None, description="When interest is paid; null when not specified.",
     )
     principal: str | None
@@ -1534,7 +1534,7 @@ class FixedDepositTermsRequest(BaseModel):
     maturity_date: str | None = Field(default=None, max_length=10)
     interest_payout: str | None = Field(
         default=None, max_length=16,
-        description="at_maturity, or null for unspecified. Leave out to keep the saved choice.",
+        description="monthly, quarterly, at_maturity, or null for unspecified. Leave out to keep the saved choice.",
     )
 
 

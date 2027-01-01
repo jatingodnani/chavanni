@@ -1116,7 +1116,7 @@ def update_fixed_deposit(
                 applies = True
             else:
                 payout, applies = {}, False
-            if applies and not terms.get("maturity_date"):
+            if applies and payout.get("interest_payout") == "at_maturity" and not terms.get("maturity_date"):
                 raise ValueError("Interest payout at maturity needs a maturity date.")
             set_deposit_terms(conn, instrument, {**terms, **payout})
     except LookupError as exc:

@@ -34,7 +34,7 @@ function openForm(over: Partial<Deposit> = {}) {
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit FD details" }));
-  return screen.getByRole("combobox", { name: "Interest payout" });
+  return screen.getByRole("combobox", { name: "When bank credits interest" });
 }
 
 async function savedPayout() {
@@ -61,6 +61,16 @@ describe("FixedDepositDetails interest payout", () => {
     expect(await savedPayout()).toBeNull();
   });
 
+  it.each(["monthly", "quarterly"])(
+    "saves %s credits without a maturity date",
+    async (value) => {
+      const select = openForm({ maturity_date: null });
+      expect(select.querySelector(`option[value="${value}"]`)).toBeTruthy();
+      fireEvent.change(select, { target: { value } });
+      expect(await savedPayout()).toBe(value);
+    },
+  );
+
   it("leaves an untouched choice out, so a later maturity date can count as a renewal", async () => {
     openForm({ interest_payout: "at_maturity" });
     fireEvent.change(screen.getByLabelText("Maturity (optional)"), { target: { value: "2030-12-31" } });
@@ -78,6 +88,6 @@ describe("FixedDepositDetails interest payout", () => {
         onChanged={async () => {}}
       />,
     );
-    expect(screen.queryByText("Interest payout")).toBeNull();
+    expect(screen.queryByText("When bank credits interest")).toBeNull();
   });
 });

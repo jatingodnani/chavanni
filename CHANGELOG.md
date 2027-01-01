@@ -5,7 +5,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 ## [Unreleased]
 
 ### Added
-- **Fixed deposits that pay interest at maturity:** in **Edit FD details**, set **Interest payout** to **At maturity** and **Quality** stops asking you to record interest before the deposit matures. The holding stays marked estimated and out of XIRR and TWR. Also returned by MCP, by [shikharvaish28](https://github.com/shikharvaish28) (#622).
+- **Fixed deposit interest payout:** in **Edit FD details**, set **When bank credits interest**. With **Monthly** or **Quarterly**, **Quality** flags the deposit after 61 or 122 days without a recorded credit, instead of 395, and it's marked estimated and left out of XIRR and TWR until you record one. With **At maturity**, **Quality** stops asking you to record interest before the deposit matures, but the holding stays marked estimated and out of XIRR and TWR. Also returned by MCP, by [shikharvaish28](https://github.com/shikharvaish28) (#622, #627).
 
 ### Fixed
 - **Dismissing a result message:** the ✕ now sits at the message's top right, not under the text in the Lime theme, or on phones in Glaze, Quartz and Sodium, by [shikharvaish28](https://github.com/shikharvaish28) (#624).

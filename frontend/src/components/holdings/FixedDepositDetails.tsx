@@ -102,8 +102,10 @@ export function FixedDepositDetails({
           <dd>{deposit.opening_date}</dd></div>}
         <div><dt className="text-ink-muted">Maturity date</dt>
           <dd>{deposit.maturity_date ?? "—"}</dd></div>
-        {!summary && <div><dt className="text-ink-muted">Interest payout</dt>
-          <dd>{deposit.interest_payout === "at_maturity" ? "At maturity" : "Unspecified"}</dd></div>}
+        {!summary && <div><dt className="text-ink-muted">When bank credits interest</dt>
+          <dd>{deposit.interest_payout === "monthly" ? "Monthly"
+            : deposit.interest_payout === "quarterly" ? "Quarterly"
+              : deposit.interest_payout === "at_maturity" ? "At maturity" : "Unspecified"}</dd></div>}
       </dl>
 
       {!editing && !summary && (
@@ -149,12 +151,17 @@ export function FixedDepositDetails({
                 onChange={(event) => setMaturity(event.target.value)} />
             </Field>
           </div>
-          <Field label="Interest payout">
+          <Field label="When bank credits interest">
             <NativeSelect value={payout} onChange={(event) => setPayout(event.target.value)}>
               <option value="">Unspecified</option>
+              <option value="monthly">Monthly</option>
+              <option value="quarterly">Quarterly</option>
               <option value="at_maturity">At maturity</option>
             </NativeSelect>
           </Field>
+          <p className="text-sm text-ink-muted">
+            This records when interest is credited. It does not estimate compounding or accrued interest.
+          </p>
           {error && <p role="alert" className="text-error">{error}</p>}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" size="sm" variant="primary" disabled={busy}>

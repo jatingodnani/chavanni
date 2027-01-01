@@ -24,6 +24,10 @@ if TYPE_CHECKING:
 FD_STALE_INTEREST_DAYS = 395
 
 PAYOUT_AT_MATURITY = "at_maturity"
+PAYOUT_MONTHLY = "monthly"
+PAYOUT_QUARTERLY = "quarterly"
+FD_STALE_MONTHLY_DAYS = 61
+FD_STALE_QUARTERLY_DAYS = 122
 _PAYOUT_KEY = "interest_payout"
 # Start of the deposit cycle the choice was made for, so a renewal under the same reference drops it.
 _PAYOUT_FROM_KEY = "interest_payout_from"
@@ -336,13 +340,17 @@ def _replay_cycles(events: Iterable[LedgerEvent]) -> _Replay:
         if amounts["CONTRIBUTION"] and (closed or paid_out):
             starts.append(day)
             closed = False
+            contribs.clear()
+            interests.clear()
         for ev in rows:
             if ev.event_type == "CONTRIBUTION":
                 bal += ev.amount
                 contribs.append(day)
             elif ev.event_type == "INTEREST":
                 bal += ev.amount
-                interests.append(day)
+                # Same-day interest on a paid-out renewal belongs to the closing cycle.
+                if not (paid_out and amounts["CONTRIBUTION"]):
+                    interests.append(day)
             elif ev.event_type == "WITHDRAWAL":
                 bal = max(Decimal("0"), bal - ev.amount)
                 if bal <= 0:
@@ -377,11 +385,10 @@ def interest_payout(ledger: Ledger, instrument_id: int, *, as_of: date | None = 
         return None
     terms = deposit_terms(inst.metadata)
     chosen_for = _saved_date(terms.get(_PAYOUT_FROM_KEY))
-    if (
-        terms.get(_PAYOUT_KEY) != PAYOUT_AT_MATURITY
-        or chosen_for is None
-        or _saved_date(terms.get("maturity_date")) is None
-    ):
+    payout = terms.get(_PAYOUT_KEY)
+    if chosen_for is None or payout not in (PAYOUT_AT_MATURITY, PAYOUT_MONTHLY, PAYOUT_QUARTERLY):
+        return None
+    if payout == PAYOUT_AT_MATURITY and _saved_date(terms.get("maturity_date")) is None:
         return None
     cut = as_of or ledger.as_of
     # The contribution that opened the chosen cycle must still be there: a past report, or a
@@ -394,7 +401,7 @@ def interest_payout(ledger: Ledger, instrument_id: int, *, as_of: date | None = 
     _starts, renewals = _cycle_starts(ledger, instrument_id)
     if not opened or any(chosen_for < day <= cut for day in renewals):
         return None
-    return PAYOUT_AT_MATURITY
+    return payout
 
 
 def kept_payout(previous: Mapping[str, str], maturity: str | None, *, today: date) -> dict[str, str]:
@@ -408,8 +415,8 @@ def kept_payout(previous: Mapping[str, str], maturity: str | None, *, today: dat
 
 def payout_for_current_cycle(ledger: Ledger, instrument_id: int, payout: str) -> dict[str, str]:
     """The keys to save when a payout is chosen now."""
-    if payout != PAYOUT_AT_MATURITY:
-        raise ValueError("Interest payout must be at_maturity, or empty for unspecified.")
+    if payout not in (PAYOUT_AT_MATURITY, PAYOUT_MONTHLY, PAYOUT_QUARTERLY):
+        raise ValueError("Interest credit frequency must be monthly, quarterly, at_maturity, or unspecified.")
     replays = [_replay_cycles(events) for events in _deposit_events(ledger, instrument_id).values()]
     open_since = [r.open_since for r in replays if r.open_since is not None]
     if not open_since:
@@ -453,6 +460,12 @@ def fd_balance_estimate(
         except InvalidOperation:
             pass
 
+    payout = interest_payout(ledger, instrument_id, as_of=cut)
+    stale_days = {
+        PAYOUT_MONTHLY: FD_STALE_MONTHLY_DAYS,
+        PAYOUT_QUARTERLY: FD_STALE_QUARTERLY_DAYS,
+    }.get(payout, FD_STALE_INTEREST_DAYS)
+
     # Only the current deposit cycle of each account is checked for interest freshness.
     contrib_dates: list[date] = []
     interest_dates: list[date] = []
@@ -466,20 +479,20 @@ def fd_balance_estimate(
         return None
     if interest_dates:
         last_credit = max(interest_dates)
-        if (cut - last_credit).days < FD_STALE_INTEREST_DAYS:
+        if (cut - last_credit).days < stale_days:
             return None
         note = (
             f"No interest has been recorded since {last_credit.isoformat()}, so the balance "
-            "may be understated. Record credited interest."
+            "may be understated. Interest records may be incomplete; record credited interest."
         )
     else:
-        if (cut - min(contrib_dates)).days < FD_STALE_INTEREST_DAYS:
+        if (cut - min(contrib_dates)).days < stale_days:
             return None
         note = (
-            "No interest has been recorded for this fixed deposit in over a year, so the "
-            "balance may be understated. Record credited interest."
+            "No interest has been recorded for this fixed deposit, so the balance may be "
+            "understated. Interest records may be incomplete; record credited interest."
         )
-    if maturity_date is not None and interest_payout(ledger, instrument_id, as_of=cut):
+    if maturity_date is not None and payout == PAYOUT_AT_MATURITY:
         return FdEstimate(
             FD_INTEREST_AT_MATURITY,
             f"Interest is due at maturity on {maturity_date.day} {maturity_date:%b %Y}. "
