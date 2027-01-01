@@ -419,10 +419,16 @@ test("adds a fixed deposit, updates its details, records interest, and imports a
   await fd.getByRole("button", { name: "Edit FD details" }).click();
   await fd.getByLabel(/FD account or receipt reference/).fill("FD-0042");
   await fd.getByLabel(/Annual rate/).fill("7.25");
-  await fd.getByLabel(/Maturity/).fill("2029-04-10");
+  await fd.getByRole("combobox", { name: "When bank credits interest" }).selectOption("quarterly");
   await fd.getByRole("button", { name: "Save FD details" }).click();
   await expect(fd).toContainText("••••0042");
   await expect(fd).toContainText("7.25%");
+  await expect(fd.getByRole("definition").filter({ hasText: /^Quarterly$/ })).toBeVisible();
+  await fd.getByRole("button", { name: "Edit FD details" }).click();
+  await expect(fd.getByRole("combobox", { name: "When bank credits interest" })).toHaveValue("quarterly");
+  await fd.getByLabel(/Maturity/).fill("2029-04-10");
+  await fd.getByRole("button", { name: "Save FD details" }).click();
+  await expect(fd.getByText("2029-04-10", { exact: true })).toBeVisible();
 
   await fd.getByRole("button", { name: "Record FD transaction" }).click();
   await manualPanel.getByLabel("Event type").selectOption("INTEREST");

@@ -69,6 +69,11 @@ def choose(client, fd):
     assert response.status_code == 200, response.text
 
 
+def choose_frequency(client, fd, frequency):
+    response = patch(client, fd, interest_payout=frequency)
+    assert response.status_code == 200, response.text
+
+
 def holding(client, fd) -> dict:
     return next(
         h for h in client.get("/api/holdings").json() if h["instrument_id"] == fd["instrument_id"]
@@ -191,7 +196,10 @@ def test_the_choice_survives_edits_and_new_transactions(app):
 def test_invalid_payout_choices_are_refused(app):
     _cfg, _conn, client = app
     fd = open_fd(client, maturity=None)
-    assert patch(client, fd, interest_payout="monthly").status_code == 400
+    assert patch(client, fd, interest_payout="monthly").status_code == 200
+    assert payout(client, fd) == "monthly"
+    assert patch(client, fd, interest_payout="quarterly").status_code == 200
+    assert payout(client, fd) == "quarterly"
     assert patch(client, fd, interest_payout="at_maturity").status_code == 400
     assert patch(client, fd, maturity_date=MATURITY, interest_payout="at_maturity").status_code == 200
     assert patch(client, fd, maturity_date=None).status_code == 400
@@ -199,6 +207,97 @@ def test_invalid_payout_choices_are_refused(app):
     assert payout(client, fd) == "at_maturity"
     assert patch(client, fd, maturity_date=None, interest_payout=None).status_code == 200
     assert payout(client, fd) is None
+
+
+@pytest.mark.parametrize(("frequency", "days"), [
+    ("monthly", 61),
+    ("quarterly", 122),
+])
+def test_monthly_and_quarterly_freshness_uses_opening_then_latest_credit(app, monkeypatch, frequency, days):
+    _cfg, _conn, client = app
+    fd = open_fd(client, maturity=None, day="2026-01-01")
+    choose_frequency(client, fd, frequency)
+
+    on(monkeypatch, date(2026, 1, 1) + timedelta(days=days - 1))
+    assert codes(client, fd) == set()
+    on(monkeypatch, date(2026, 1, 1) + timedelta(days=days))
+    assert codes(client, fd) == {FD_BALANCE_ESTIMATED}
+    item = next(item for item in client.get("/api/data-health").json()["items"]
+                if item["code"] == FD_BALANCE_ESTIMATED)
+    assert item["instrument_id"] == fd["instrument_id"]
+    assert "Interest records may be incomplete" in holding(client, fd)["quality_note"]
+    assert holding(client, fd)["quality"]["state"] == "estimated"
+    overview = client.get("/api/overview").json()
+    assert overview["xirr_excluded_count"] == overview["twr_excluded_count"] == 1
+    left_out = overview["returns_left_out"]
+    assert [(row["code"], row["count"], row["twr"]) for row in left_out] == [
+        (FD_BALANCE_ESTIMATED, 1, True),
+    ]
+
+    credit_day = date(2026, 1, 1) + timedelta(days=days + 1)
+    on(monkeypatch, credit_day)
+    move(client, fd, "INTEREST", credit_day.isoformat(), "100")
+    assert codes(client, fd) == set()
+    (past,) = mcp_call(
+        _cfg, "get_holdings", {"as_of": (date(2026, 1, 1) + timedelta(days=days)).isoformat()}
+    )["rows"]
+    assert {reason["code"] for reason in past["quality"]["reasons"]} == {FD_BALANCE_ESTIMATED}
+    on(monkeypatch, date(2026, 1, 1) + timedelta(days * 2))
+    assert codes(client, fd) == set()
+    on(monkeypatch, date(2026, 1, 1) + timedelta(days * 2 + 1))
+    assert codes(client, fd) == {FD_BALANCE_ESTIMATED}
+
+
+@pytest.mark.parametrize("final_interest", [False, True])
+def test_same_day_renewal_starts_fresh_without_a_new_cycle_interest_credit(app, monkeypatch, final_interest):
+    _cfg, _conn, client = app
+    fd = open_fd(client, day="2025-01-01", maturity=None)
+    choose_frequency(client, fd, "monthly")
+    assert codes(client, fd) == {FD_BALANCE_ESTIMATED}
+    if final_interest:
+        renew_by_hand(client, fd, closed_on="2026-12-01", reopened_on="2026-12-01")
+    else:
+        move(client, fd, "WITHDRAWAL", "2026-12-01", "50000")
+        move(client, fd, "CONTRIBUTION", "2026-12-01", "50000")
+    assert payout(client, fd) is None
+    assert codes(client, fd) == set()
+    choose_frequency(client, fd, "monthly")
+
+    on(monkeypatch, date(2027, 1, 1))
+    assert codes(client, fd) == set()
+    assert not any(item["code"] == FD_BALANCE_ESTIMATED
+                   for item in client.get("/api/data-health").json()["items"])
+
+    on(monkeypatch, date(2027, 1, 31))  # 61 days after the new cycle opened.
+    assert codes(client, fd) == {FD_BALANCE_ESTIMATED}
+
+
+def test_closing_an_overdue_monthly_deposit_clears_quality_warning(app):
+    _cfg, _conn, client = app
+    fd = open_fd(client, day="2026-01-01", maturity=None)
+    choose_frequency(client, fd, "monthly")
+    assert FD_BALANCE_ESTIMATED in health_codes(client)
+
+    move(client, fd, "WITHDRAWAL", "2026-12-01", "50000")
+
+    assert FD_BALANCE_ESTIMATED not in health_codes(client)
+
+
+@pytest.mark.parametrize("frequency", ["monthly", "quarterly"])
+def test_frequency_choice_uses_cycle_marker_for_same_day_renewal_and_past_reports(app, frequency):
+    cfg, _conn, client = app
+    fd = open_fd(client, day="2023-01-01", maturity=None)
+    choose_frequency(client, fd, frequency)
+    assert payout(client, fd) == frequency
+
+    renew_by_hand(client, fd, closed_on="2025-06-01", reopened_on="2025-06-01")
+    assert payout(client, fd) is None
+    assert codes(client, fd) == {FD_BALANCE_ESTIMATED}
+
+    choose_frequency(client, fd, frequency)
+    assert payout(client, fd) == frequency
+    (past,) = mcp_call(cfg, "get_holdings", {"as_of": "2024-12-31"})["rows"]
+    assert past["fd_interest_payout"] is None
 
 
 def test_a_deposit_without_its_opening_contribution_refuses_the_choice(app):
@@ -223,6 +322,7 @@ def test_a_closed_cycle_does_not_take_a_choice_made_before_the_renewal_is_record
     fd = open_fd(client, day="2022-01-01")
     move(client, fd, "INTEREST", "2024-01-01", "7000")
     move(client, fd, "WITHDRAWAL", "2024-01-01", "57000")
+    assert not any(h["instrument_id"] == fd["instrument_id"] for h in client.get("/api/holdings").json())
     move(client, fd, "INTEREST", "2026-01-01", "100")
     assert patch(client, fd, interest_payout="at_maturity").status_code == 400
     (past,) = mcp_call(cfg, "get_holdings", {"as_of": "2023-12-31"})["rows"]

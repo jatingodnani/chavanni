@@ -6064,7 +6064,7 @@ export interface components {
              * Interest Payout
              * @description When interest is paid; null when not specified.
              */
-            interest_payout?: "at_maturity" | null;
+            interest_payout?: ("monthly" | "quarterly" | "at_maturity") | null;
             /** Principal */
             principal: string | null;
             /** Interest Credited */
@@ -6100,7 +6100,7 @@ export interface components {
             maturity_date?: string | null;
             /**
              * Interest Payout
-             * @description at_maturity, or null for unspecified. Leave out to keep the saved choice.
+             * @description monthly, quarterly, at_maturity, or null for unspecified. Leave out to keep the saved choice.
              */
             interest_payout?: string | null;
         };
