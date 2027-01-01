@@ -4,6 +4,9 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 
 ## [Unreleased]
 
+### Fixed
+- **Dismissing a result message:** the ✕ now sits at the message's top right, not under the text in the Lime theme, or on phones in Glaze, Quartz and Sodium, by [shikharvaish28](https://github.com/shikharvaish28).
+
 ## [0.8.0] - 2027-01-01
 
 ### Added

@@ -36,7 +36,8 @@ function Alert({ status = "neutral", announce, role, className, children }: { st
   return (
     <div role={role ?? (announce ? "alert" : undefined)} className={cn("flex w-full min-w-0 flex-wrap items-start gap-3 rounded-panel p-4 text-1sm", look.box, className)}>
       <Icon icon={look.icon} size={20} className={look.tint} />
-      <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1">{children}</div>
+      {/* With a dismiss button this is two columns: the words, and the button beside their first line. */}
+      <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1 has-data-[slot=alert-close]:grid has-data-[slot=alert-close]:grid-cols-[minmax(0,1fr)_auto] has-data-[slot=alert-close]:gap-x-3 [&>:not([data-slot=alert-close])]:col-start-1">{children}</div>
     </div>
   );
 }
@@ -83,6 +84,7 @@ export const kit = createKit({
     AlertTitle: (p: object) => <p className="font-semibold" {...p} />,
     AlertDescription: (p: object) => <div className="text-fg-2" {...p} />,
     AlertAction: (p: object) => <div className="mt-2 flex flex-wrap items-center gap-2" {...p} />,
+    AlertDismiss: (p: object) => <div className="col-start-2 row-start-1 -me-1 flex h-lh items-center" {...p} />,
     Field, FieldLabel: Label, FieldDescription, FieldError, Textarea,
     Select, SelectTrigger: ({ children, ...p }: { children?: ReactElement<{ placeholder?: string }> }) => <SelectTrigger placeholder={children?.props.placeholder} {...p} />,
     SelectValue: () => null, SelectContent, SelectItem,

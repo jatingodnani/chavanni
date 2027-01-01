@@ -1,6 +1,5 @@
 import React from "react";
-import { Callout, IconButton } from "../ui";
-import { X } from "../ui/icons";
+import { Callout } from "../ui";
 
 /**
  * What an action did. It is first on its page but sticks below the top bar, so it can also be seen
@@ -15,11 +14,7 @@ export const ResultMessage: React.FC<{
     tone={tone}
     role={tone === "error" ? "alert" : "status"}
     className="cv-below-top-bar"
-    action={
-      <IconButton label="Dismiss message" size="sm" onClick={onDismiss}>
-        <X />
-      </IconButton>
-    }
+    onDismiss={onDismiss}
   >
     <span className="break-words">{children}</span>
   </Callout>

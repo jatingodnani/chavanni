@@ -1,6 +1,7 @@
-import { CircleAlert, CircleCheck, Info, TriangleAlert } from "./icons";
+import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "./icons";
 import type { ReactNode } from "react";
 import { cx } from "./cx";
+import { IconButton } from "./Button";
 import { themed } from "./themed";
 
 export type CalloutTone = "info" | "warning" | "error" | "success";
@@ -25,6 +26,8 @@ export interface CalloutProps {
   children?: ReactNode;
   /** A button or link on the right that fixes what the callout is about. */
   action?: ReactNode;
+  /** Draws an ✕ at the top right that calls this. */
+  onDismiss?: () => void;
   className?: string;
   /** Overrides the role; errors are "alert" by default. Use "status" for a result to announce politely. */
   role?: string;
@@ -34,7 +37,7 @@ export interface CalloutProps {
  * A note about the whole view: missing costs, a stale feed, a failed import. The icon carries
  * the tone as well as the colour. Errors are announced; the rest are read in page order.
  */
-function OwnCallout({ tone = "info", title, children, action, className, role }: CalloutProps) {
+function OwnCallout({ tone = "info", title, children, action, onDismiss, className, role }: CalloutProps) {
   return (
     <div
       role={role ?? (tone === "error" ? "alert" : undefined)}
@@ -50,6 +53,14 @@ function OwnCallout({ tone = "info", title, children, action, className, role }:
         {children && <div className={title ? "mt-0.5 text-ink-muted" : undefined}>{children}</div>}
       </div>
       {action && <div className="shrink-0 self-center">{action}</div>}
+      {onDismiss && (
+        // One line tall, so the taller button centres on the first line without pushing the text down.
+        <div className="flex h-lh shrink-0 items-center">
+          <IconButton label="Dismiss message" size="sm" onClick={onDismiss}>
+            <X />
+          </IconButton>
+        </div>
+      )}
     </div>
   );
 }

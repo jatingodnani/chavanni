@@ -301,3 +301,51 @@ test("Settings General picks a theme, keeps focus on the chosen radio, and survi
     await expect(page.getByRole("tab", { name: "Connected apps & AI" })).toBeInViewport({ ratio: 0.9 });
   }
 });
+
+for (const theme of ["passbook", "graphite", "contrast", "quartz", "glaze", "lime", "sodium"]) {
+  test(`${theme} keeps a result message's dismiss button at its top right`, async ({ page }) => {
+    const long = "Made-up failure: the notes could not be restored. ".repeat(4).trim();
+    let failure = "";
+    await page.route("**/api/settings/summary*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), dismissed_notes_count: 1 } });
+    });
+    await page.route("**/api/settings/notes/reset", (route) =>
+      failure ? route.fulfill({ status: 500, json: { detail: failure } }) : route.fulfill({ json: {} })
+    );
+    await openWith(page, theme, "light", "/#settings?tab=general");
+    // A kit theme arrives in its own files.
+    if (!["passbook", "graphite", "contrast"].includes(theme)) {
+      await expect(page.locator("html")).toHaveClass(new RegExp(theme));
+    }
+    for (const width of [1280, 360]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const [role, words] of [
+        ["status", "Dismissed/snoozed margin notes restored."],
+        ["alert", "Made-up failure."],
+        ["alert", long],
+      ] as const) {
+        failure = role === "alert" ? words : "";
+        await page.getByRole("button", { name: /^Restore margin notes/ }).click();
+        const banner = page.getByRole(role).filter({ hasText: words });
+        const dismiss = banner.getByRole("button", { name: "Dismiss message" });
+        const at = `${width}px, ${words.slice(0, 24)}`;
+        const button = (await dismiss.boundingBox())!;
+        const box = (await banner.boundingBox())!;
+        const text = await banner.getByText(words).evaluate((el) => {
+          const lines = el.getClientRects();
+          return { top: lines[0].top, bottom: lines[0].bottom, right: el.getBoundingClientRect().right };
+        });
+        expect(button.x, at).toBeGreaterThanOrEqual(text.right);
+        expect(box.x + box.width - (button.x + button.width), at).toBeLessThanOrEqual(20);
+        expect(Math.abs(button.y + button.height / 2 - (text.top + text.bottom) / 2), at).toBeLessThanOrEqual(2);
+        // On a one-line message the button adds no height: the room above and below the words stays even.
+        if (words === "Made-up failure.") {
+          expect(Math.abs(text.top - box.y - (box.y + box.height - text.bottom)), at).toBeLessThanOrEqual(3);
+        }
+        await dismiss.click();
+        await expect(banner).toHaveCount(0);
+      }
+    }
+  });
+}
