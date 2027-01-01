@@ -69,7 +69,7 @@ from chavanni.core.ledger.engine import (
     scheme_class_on,
 )
 from chavanni.core.ledger.exit_loads import ExitLoadTerms, exit_load_payload
-from chavanni.core.ledger.fixed_deposits import deposit_terms, masked_reference
+from chavanni.core.ledger.fixed_deposits import deposit_terms, interest_payout, masked_reference
 from chavanni.core.ledger.isin_history import clean_isin, valid_isin_format
 from chavanni.core.ledger.models import (
     LEDGER_BASIS_BOOK,
@@ -1550,6 +1550,7 @@ def create_ext_read_service(
                 "fd_reference_masked": masked_reference(identity.get("reference", "")),
                 "fd_rate_pct": terms.get("rate_pct"),
                 "fd_maturity_date": terms.get("maturity_date"),
+                "fd_interest_payout": None if h.balance_only else interest_payout(ledger, h.instrument_id),
                 **summary_fields,
             }
 

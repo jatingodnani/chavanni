@@ -6060,6 +6060,11 @@ export interface components {
             rate_pct: string | null;
             /** Maturity Date */
             maturity_date: string | null;
+            /**
+             * Interest Payout
+             * @description When interest is paid; null when not specified.
+             */
+            interest_payout?: "at_maturity" | null;
             /** Principal */
             principal: string | null;
             /** Interest Credited */
@@ -6093,6 +6098,11 @@ export interface components {
             rate_pct?: string | null;
             /** Maturity Date */
             maturity_date?: string | null;
+            /**
+             * Interest Payout
+             * @description at_maturity, or null for unspecified. Leave out to keep the saved choice.
+             */
+            interest_payout?: string | null;
         };
         /** Fmv2018Request */
         Fmv2018Request: {

@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import type { components } from "../../api/schema";
 import { apiJson } from "../../lib/api";
 import { Money } from "../money/Money";
-import { Button, Checkbox, Field, Input } from "../ui";
+import { Button, Checkbox, Field, Input, NativeSelect } from "../ui";
 
 type Deposit = components["schemas"]["FixedDepositDto"];
 type Change = components["schemas"]["FixedDepositChangeResponse"];
@@ -22,6 +22,7 @@ export function FixedDepositDetails({
   const [clearReference, setClearReference] = useState(false);
   const [rate, setRate] = useState("");
   const [maturity, setMaturity] = useState("");
+  const [payout, setPayout] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const summary = deposit.tracking === "summary";
@@ -32,6 +33,7 @@ export function FixedDepositDetails({
     setClearReference(false);
     setRate(deposit.rate_pct ?? "");
     setMaturity(deposit.maturity_date ?? "");
+    setPayout(deposit.interest_payout ?? "");
     setError("");
   }
 
@@ -43,6 +45,7 @@ export function FixedDepositDetails({
       account_id: deposit.account_id,
       rate_pct: rate.trim() || null,
       maturity_date: maturity || null,
+      interest_payout: payout || null,
       ...(reference.trim() ? { reference } : clearReference ? { reference: null } : {}),
     };
     try {
@@ -98,6 +101,8 @@ export function FixedDepositDetails({
           <dd>{deposit.opening_date}</dd></div>}
         <div><dt className="text-ink-muted">Maturity date</dt>
           <dd>{deposit.maturity_date ?? "—"}</dd></div>
+        {!summary && <div><dt className="text-ink-muted">Interest payout</dt>
+          <dd>{deposit.interest_payout === "at_maturity" ? "At maturity" : "Unspecified"}</dd></div>}
       </dl>
 
       {!editing && !summary && (
@@ -143,6 +148,12 @@ export function FixedDepositDetails({
                 onChange={(event) => setMaturity(event.target.value)} />
             </Field>
           </div>
+          <Field label="Interest payout">
+            <NativeSelect value={payout} onChange={(event) => setPayout(event.target.value)}>
+              <option value="">Unspecified</option>
+              <option value="at_maturity">At maturity</option>
+            </NativeSelect>
+          </Field>
           {error && <p role="alert" className="text-error">{error}</p>}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" size="sm" variant="primary" disabled={busy}>

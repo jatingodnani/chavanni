@@ -68,6 +68,7 @@ from chavanni.core.ledger.quality import (
     DISCLOSURE_STALE,
     DISPOSAL_VALUE_UNKNOWN,
     EARLIER_SALES_MISSING,
+    FD_INTEREST_AT_MATURITY,
     FD_SNAPSHOT_ONLY,
     FOREIGN_KIND_NOT_KNOWN,
     LISTING_NOT_KNOWN,
@@ -1781,6 +1782,9 @@ def build_data_health(
         source: str = "held",
         ref: int = 0,
     ) -> None:
+        # The figures stay estimated, but there is nothing to do until the deposit matures.
+        if reason.code == FD_INTEREST_AT_MATURITY:
+            return
         identity = (reason.code, instrument_id)
         data = reason_buckets.setdefault(
             identity,

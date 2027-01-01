@@ -7,19 +7,26 @@ import json
 import re
 import sqlite3
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import TYPE_CHECKING, Any
+from itertools import groupby
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from chavanni.core.ledger.cash import FIXED_DEPOSIT_KIND, is_summary_deposit
 from chavanni.core.ledger.mutations import parse_event_decimal
+from chavanni.core.ledger.quality import FD_BALANCE_ESTIMATED, FD_INTEREST_AT_MATURITY
 
 if TYPE_CHECKING:
     from chavanni.core.ledger.models import Ledger, LedgerEvent
 
 # Allow one year plus a grace period between interest credits or balance snapshots.
 FD_STALE_INTEREST_DAYS = 395
+
+PAYOUT_AT_MATURITY = "at_maturity"
+_PAYOUT_KEY = "interest_payout"
+# Start of the deposit cycle the choice was made for, so a renewal under the same reference drops it.
+_PAYOUT_FROM_KEY = "interest_payout_from"
 
 _ACTIVE_EVENT_EXISTS = """
     EXISTS (
@@ -276,14 +283,133 @@ def deposit_for_account(conn: sqlite3.Connection, account_id: int, instrument_id
     return row
 
 
-def fd_balance_estimate_reason(
+class FdEstimate(NamedTuple):
+    code: str
+    note: str
+
+
+class _Replay(NamedTuple):
+    balance: Decimal
+    contributions: list[date]  # of the open cycle
+    interests: list[date]  # of the open cycle
+    starts: list[date]  # first day of every cycle, oldest first
+
+
+def _deposit_events(
+    ledger: Ledger, instrument_id: int, *, pan: str | None = None, cut: date | None = None,
+) -> dict[int, list[LedgerEvent]]:
+    """The deposit's movements per live account, in cash-ledger order."""
+    phase = {"CONTRIBUTION": 1, "INTEREST": 2, "WITHDRAWAL": 3}
+    by_account: dict[int, list[LedgerEvent]] = {}
+    for ev in ledger.events:
+        if ev.instrument_id != instrument_id or (cut is not None and ev.trade_date > cut):
+            continue
+        acc = ledger.accounts.get(ev.account_id)
+        if acc is None or acc.status == "superseded" or acc.superseded_by is not None:
+            continue
+        if pan and acc.owner_pan != pan:
+            continue
+        by_account.setdefault(ev.account_id, []).append(ev)
+    for evs in by_account.values():
+        evs.sort(key=lambda e: (e.trade_date, phase.get(e.event_type, 5), e.id))
+    return by_account
+
+
+def _replay_cycles(events: Iterable[LedgerEvent]) -> _Replay:
+    """Replay sorted movements, noting where each deposit cycle begins."""
+    bal = Decimal("0")
+    contribs: list[date] = []
+    interests: list[date] = []
+    starts: list[date] = []
+    closed = True
+    for day, group in groupby(events, key=lambda e: e.trade_date):
+        rows = list(group)
+        amounts = {"CONTRIBUTION": Decimal("0"), "INTEREST": Decimal("0"), "WITHDRAWAL": Decimal("0")}
+        for ev in rows:
+            if ev.event_type in amounts:
+                amounts[ev.event_type] += ev.amount
+        # A same-day renewal never shows a zero balance, because contributions replay before
+        # withdrawals. The day's withdrawals covering everything held before it gives it away.
+        paid_out = bal > 0 and amounts["WITHDRAWAL"] >= bal + amounts["INTEREST"]
+        if amounts["CONTRIBUTION"] and (closed or paid_out):
+            starts.append(day)
+            closed = False
+        for ev in rows:
+            if ev.event_type == "CONTRIBUTION":
+                bal += ev.amount
+                contribs.append(day)
+            elif ev.event_type == "INTEREST":
+                bal += ev.amount
+                interests.append(day)
+            elif ev.event_type == "WITHDRAWAL":
+                bal = max(Decimal("0"), bal - ev.amount)
+                if bal <= 0:
+                    contribs.clear()
+                    interests.clear()
+                    closed = True
+    return _Replay(bal, contribs, interests, starts)
+
+
+def _cycle_starts(ledger: Ledger, instrument_id: int) -> tuple[set[date], set[date]]:
+    """Days a cycle began in any account, and those of them that renewed an earlier cycle."""
+    starts: set[date] = set()
+    renewals: set[date] = set()
+    for events in _deposit_events(ledger, instrument_id).values():
+        found = _replay_cycles(events).starts
+        starts.update(found)
+        renewals.update(found[1:])
+    return starts, renewals
+
+
+def _saved_date(value: object) -> date | None:
+    try:
+        return date.fromisoformat(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def interest_payout(ledger: Ledger, instrument_id: int, *, as_of: date | None = None) -> str | None:
+    """The payout choice that applies to the deposit cycle on `as_of`; None when unspecified."""
+    inst = ledger.instruments.get(instrument_id)
+    if inst is None:
+        return None
+    terms = deposit_terms(inst.metadata)
+    chosen_for = _saved_date(terms.get(_PAYOUT_FROM_KEY))
+    if (
+        terms.get(_PAYOUT_KEY) != PAYOUT_AT_MATURITY
+        or chosen_for is None
+        or _saved_date(terms.get("maturity_date")) is None
+    ):
+        return None
+    low, high = sorted((chosen_for, as_of or ledger.as_of))
+    _starts, renewals = _cycle_starts(ledger, instrument_id)
+    return None if any(low < day <= high for day in renewals) else PAYOUT_AT_MATURITY
+
+
+def stored_payout(terms: Mapping[str, str]) -> dict[str, str]:
+    """The saved payout keys, for callers that rebuild the terms."""
+    return {key: terms[key] for key in (_PAYOUT_KEY, _PAYOUT_FROM_KEY) if key in terms}
+
+
+def payout_for_current_cycle(ledger: Ledger, instrument_id: int, payout: str) -> dict[str, str]:
+    """The keys to save when a payout is chosen now."""
+    if payout != PAYOUT_AT_MATURITY:
+        raise ValueError("Interest payout must be at_maturity, or empty for unspecified.")
+    starts, _renewals = _cycle_starts(ledger, instrument_id)
+    return {
+        _PAYOUT_KEY: payout,
+        _PAYOUT_FROM_KEY: max(starts, default=ledger.as_of).isoformat(),
+    }
+
+
+def fd_balance_estimate(
     ledger: Any,
     instrument_id: int,
     *,
     pan: str | None = None,
     as_of: date | None = None,
-) -> str | None:
-    """Return a plain-English reason when an open FD balance looks stale or past maturity.
+) -> FdEstimate | None:
+    """Why an open FD balance is only an estimate: a quality code and a plain-English sentence.
 
     Returns None when the deposit is not an open fixed deposit or its recorded movements look current.
     """
@@ -292,19 +418,17 @@ def fd_balance_estimate_reason(
         return None
     cut = as_of or ledger.as_of
     if is_summary_deposit(inst.kind, inst.metadata):
-        return _snapshot_estimate_reason(ledger, instrument_id, pan=pan, cut=cut)
+        note = _snapshot_estimate_reason(ledger, instrument_id, pan=pan, cut=cut)
+        return None if note is None else FdEstimate(FD_BALANCE_ESTIMATED, note)
     terms = deposit_terms(inst.metadata)
     maturity_str = terms.get("maturity_date")
-    if maturity_str:
-        try:
-            maturity_date = date.fromisoformat(maturity_str)
-        except ValueError:
-            maturity_date = None
-        if maturity_date is not None and maturity_date < cut:
-            return (
-                f"Maturity date ({maturity_str}) has passed, but this deposit still shows an open "
-                "balance. Record final interest and withdrawal, or update the maturity date."
-            )
+    maturity_date = _saved_date(maturity_str)
+    if maturity_date is not None and maturity_date < cut:
+        return FdEstimate(
+            FD_BALANCE_ESTIMATED,
+            f"Maturity date ({maturity_str}) has passed, but this deposit still shows an open "
+            "balance. Record final interest and withdrawal, or update the maturity date.",
+        )
 
     rate_str = terms.get("rate_pct")
     if rate_str:
@@ -314,60 +438,39 @@ def fd_balance_estimate_reason(
         except InvalidOperation:
             pass
 
-    # Replay per account in cash-ledger order so a renewed deposit (after a full withdrawal to 0)
-    # only checks interest freshness for the current deposit cycle.
-    phase = {"CONTRIBUTION": 1, "INTEREST": 2, "WITHDRAWAL": 3}
-    by_account: dict[int, list[Any]] = {}
-    for ev in ledger.events:
-        if ev.instrument_id != instrument_id or ev.trade_date > cut:
-            continue
-        acc = ledger.accounts.get(ev.account_id)
-        if acc is None or acc.status == "superseded" or acc.superseded_by is not None:
-            continue
-        if pan and acc.owner_pan != pan:
-            continue
-        by_account.setdefault(ev.account_id, []).append(ev)
-
+    # Only the current deposit cycle of each account is checked for interest freshness.
     contrib_dates: list[date] = []
     interest_dates: list[date] = []
-    for evs in by_account.values():
-        evs.sort(key=lambda e: (e.trade_date, phase.get(e.event_type, 5), e.id))
-        bal = Decimal("0")
-        cycle_contribs: list[date] = []
-        cycle_interests: list[date] = []
-        for ev in evs:
-            if ev.event_type == "CONTRIBUTION":
-                bal += ev.amount
-                cycle_contribs.append(ev.trade_date)
-            elif ev.event_type == "INTEREST":
-                bal += ev.amount
-                cycle_interests.append(ev.trade_date)
-            elif ev.event_type == "WITHDRAWAL":
-                bal = max(Decimal("0"), bal - ev.amount)
-                if bal <= 0:
-                    cycle_contribs.clear()
-                    cycle_interests.clear()
-        if bal > 0:
-            contrib_dates.extend(cycle_contribs)
-            interest_dates.extend(cycle_interests)
+    for evs in _deposit_events(ledger, instrument_id, pan=pan, cut=cut).values():
+        replay = _replay_cycles(evs)
+        if replay.balance > 0:
+            contrib_dates.extend(replay.contributions)
+            interest_dates.extend(replay.interests)
 
     if not contrib_dates:
         return None
     if interest_dates:
         last_credit = max(interest_dates)
-        if (cut - last_credit).days >= FD_STALE_INTEREST_DAYS:
-            return (
-                f"No interest has been recorded since {last_credit.isoformat()}, so the balance "
-                "may be understated. Record credited interest."
-            )
+        if (cut - last_credit).days < FD_STALE_INTEREST_DAYS:
+            return None
+        note = (
+            f"No interest has been recorded since {last_credit.isoformat()}, so the balance "
+            "may be understated. Record credited interest."
+        )
     else:
-        first_contrib = min(contrib_dates)
-        if (cut - first_contrib).days >= FD_STALE_INTEREST_DAYS:
-            return (
-                "No interest has been recorded for this fixed deposit in over a year, so the "
-                "balance may be understated. Record credited interest."
-            )
-    return None
+        if (cut - min(contrib_dates)).days < FD_STALE_INTEREST_DAYS:
+            return None
+        note = (
+            "No interest has been recorded for this fixed deposit in over a year, so the "
+            "balance may be understated. Record credited interest."
+        )
+    if maturity_date is not None and interest_payout(ledger, instrument_id, as_of=cut):
+        return FdEstimate(
+            FD_INTEREST_AT_MATURITY,
+            f"Interest is due at maturity on {maturity_date.day} {maturity_date:%b %Y}. "
+            "This balance doesn't include interest earned so far.",
+        )
+    return FdEstimate(FD_BALANCE_ESTIMATED, note)
 
 
 def _snapshot_estimate_reason(

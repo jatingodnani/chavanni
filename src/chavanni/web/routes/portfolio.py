@@ -68,8 +68,11 @@ from chavanni.core.ledger.fixed_deposits import (
     ensure_deposit_tracking,
     find_deposit,
     fixed_deposit_terms,
+    interest_payout,
     masked_reference,
+    payout_for_current_cycle,
     set_deposit_terms,
+    stored_payout,
     validate_maturity_date,
 )
 from chavanni.core.ledger.fmv_2018 import USER_SOURCE as FMV_USER_SOURCE
@@ -1047,6 +1050,7 @@ def _fixed_deposit_details(ledger, replay, instrument_id: int, pan: str | None) 
             continue
         if ev.event_type == "WITHDRAWAL":
             withdrawals[ev.account_id] = withdrawals.get(ev.account_id, ZERO) + ev.amount
+    payout = None if summary else interest_payout(ledger, instrument_id)
     rows: list[FixedDepositDto] = []
     for (account_id, iid), state in replay.cash_balances.items():
         acc = ledger.accounts.get(account_id)
@@ -1059,6 +1063,7 @@ def _fixed_deposit_details(ledger, replay, instrument_id: int, pan: str | None) 
             reference_masked=masked_reference(identity.get("reference", "")),
             rate_pct=terms.get("rate_pct"),
             maturity_date=terms.get("maturity_date"),
+            interest_payout=payout,
             principal=(
                 format_event_decimal(state.total_contributions, 2)
                 if not summary and state.total_contributions else None
@@ -1103,7 +1108,17 @@ def update_fixed_deposit(
                 raise ValueError(
                     "A deposit with this reference or unnumbered name already exists in this account."
                 )
-            set_deposit_terms(conn, instrument, terms)
+            if "interest_payout" not in body.model_fields_set:
+                payout = stored_payout(previous)
+                applies = bool(payout) and interest_payout(load_ledger(conn), instrument_id) is not None
+            elif body.interest_payout is not None:
+                payout = payout_for_current_cycle(load_ledger(conn), instrument_id, body.interest_payout)
+                applies = True
+            else:
+                payout, applies = {}, False
+            if applies and not terms.get("maturity_date"):
+                raise ValueError("Interest payout at maturity needs a maturity date.")
+            set_deposit_terms(conn, instrument, {**terms, **payout})
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -2491,7 +2506,7 @@ def add_manual_event(body: ManualEventRequest, request: Request, conn: DbDep) ->
                                 body.fd_maturity_date if body.fd_maturity_date else previous.get("maturity_date"),
                             )
                             validate_maturity_date(merged.get("maturity_date"), first_day)
-                            set_deposit_terms(conn, inst, merged)
+                            set_deposit_terms(conn, inst, {**merged, **stored_payout(previous)})
                     else:
                         validate_maturity_date(terms.get("maturity_date"), min(trade_dates))
                         inst_id = create_deposit(conn, inst_name, terms)
