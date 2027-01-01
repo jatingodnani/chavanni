@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import type { components } from "../../api/schema";
 import { beforeEpfTaxableStart, manualTotalPreview } from "../../lib/eventEdit";
 import {
@@ -69,6 +69,55 @@ export interface ManualFormState {
 const sectionLegend =
   "text-xs font-semibold uppercase tracking-wide text-ink-muted mb-1";
 
+/**
+ * The total amount box. While no total is entered it shows quantity × price, which is not saved:
+ * the server works that out from the original numbers.
+ */
+function TotalAmountInput({
+  value,
+  computed,
+  hidden,
+  onChange,
+  placeholder,
+  required,
+}: {
+  value: string;
+  computed: string | null;
+  /** In privacy mode, what stands in for the computed total. */
+  hidden: string | null;
+  onChange: (value: string) => void;
+  placeholder: string;
+  required: boolean;
+}) {
+  // Emptied by hand: stay empty until focus leaves, so a new total can be typed.
+  const [emptied, setEmptied] = useState(false);
+  const showComputed = computed !== null && !value.trim() && !emptied;
+  return (
+    <Input
+      required={required}
+      value={showComputed && !hidden ? computed : value}
+      placeholder={showComputed && hidden ? hidden : placeholder}
+      onChange={(e) => {
+        setEmptied(!e.target.value.trim());
+        onChange(e.target.value);
+      }}
+      onBlur={() => setEmptied(false)}
+      data-typed={value}
+      // Typing must replace the computed total, not append to it: 1848.00 then 2000 reads as
+      // 1848.002000, which the server's rounding allowance accepts. So Tab and every click select it.
+      onFocus={(e) => {
+        if (showComputed) e.currentTarget.select();
+      }}
+      onMouseDown={(e) => {
+        if (!showComputed || hidden) return;
+        e.preventDefault();
+        e.currentTarget.focus();
+        e.currentTarget.select();
+      }}
+    />
+  );
+}
+
 export const ManualEventFields: React.FC<{
   pans: PanDto[];
   accounts?: AccountDto[];
@@ -111,8 +160,8 @@ export const ManualEventFields: React.FC<{
   const plan = manualFieldPlan(mForm.kind, mForm.event_type, currency);
 
   const isRsuVest = mForm.event_type === "RSU_VEST";
-  const computedAmount = plan.showComputedTotal && !isRsuVest && !mForm.amount.trim()
-    ? manualTotalPreview(mForm.quantity, mForm.price, currency)
+  const computedAmount = plan.showComputedTotal && !isRsuVest
+    ? manualTotalPreview(mForm.quantity, mForm.price)
     : null;
 
   const dateField = eventDateField(mForm.event_type);
@@ -399,10 +448,14 @@ export const ManualEventFields: React.FC<{
                 />
               </Field>
               <Field label={plan.amountLabel}>
-                <Input
+                <TotalAmountInput
+                  // A new form of entry starts afresh, even if the box never lost focus.
+                  key={`${mForm.kind}|${mForm.event_type}|${currency}`}
                   required={plan.amountRequired}
                   value={mForm.amount}
-                  onChange={(e) => setMForm({ ...mForm, amount: e.target.value })}
+                  computed={computedAmount}
+                  hidden={privacy ? `${sym} •••••` : null}
+                  onChange={(amount) => setMForm({ ...mForm, amount })}
                   placeholder={plan.amountPlaceholder}
                 />
               </Field>
@@ -665,17 +718,6 @@ export const ManualEventFields: React.FC<{
             This account already has an entry of this type on {formatDayMonth(mForm.trade_date)}.
             Saving adds another.
           </p>
-        )}
-
-        {computedAmount !== null && (
-          <div className="text-xs text-ink-muted">
-            Computed total:{" "}
-            <span className="font-semibold font-mono-figure text-ink">
-              {privacy
-                ? `${sym} •••••`
-                : `${sym}${computedAmount}`}
-            </span>
-          </div>
         )}
 
         {mForm.event_type === "DIVIDEND" &&

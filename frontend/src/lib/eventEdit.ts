@@ -388,16 +388,20 @@ const times = (a: Dec, b: Dec): Dec => ({
   scale: a.scale + b.scale,
 });
 
-/** Display only. The server works out the saved total from the two original strings. */
-export function manualTotalPreview(quantity: string, price: string, currency: string): string | null {
+/**
+ * Display only, as a plain decimal such as "1848.00". The server works out the saved total from the
+ * two original strings.
+ */
+export function manualTotalPreview(quantity: string, price: string): string | null {
   const q = checkPlainDecimal(quantity, "quantity");
   const p = checkPlainDecimal(price, "price");
   if (!q.ok || !p.ok || !q.value || !p.value) return null;
   const { digits, scale } = times(toDec(quantity), toDec(price));
   const divisor = pow10(scale);
   const cents = (digits * 100n + divisor / 2n) / divisor;
-  const whole = (cents / 100n).toLocaleString(currency === "INR" ? "en-IN" : "en-US");
-  return whole + "." + String(cents % 100n).padStart(2, "0");
+  // The server refuses a total that rounds to nothing, and ₹0 must not stand for it.
+  if (cents === 0n) return null;
+  return String(cents / 100n) + "." + String(cents % 100n).padStart(2, "0");
 }
 
 function minus(a: Dec, b: Dec): Dec {
