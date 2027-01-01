@@ -57,7 +57,7 @@ Chavanni can't import Schwab's **Equity Details** or **Positions** reports, or i
 
 In IBKR Client Portal, open **Performance & Reports → Statements → Activity**. Export **Annual** (one file per past calendar year) or a **Custom Date Range** (up to 365 days) as **CSV**, and upload each file as downloaded. Export one account per CSV.
 
-Stock and ETF trades in **USD** (`Order` summary rows, or `Trade` rows if no `Order` rows exist), dividends paired with withholding tax (including reversal/corrected-rate rows), and long USD `Open Positions` summaries (when the statement `Period` end date is present) are added. Non-USD rows (EUR, GBP, etc.), short positions, positive commission rebates, special trade codes (`Ca`, `A`, `Ex`), corporate actions, non-equity trades (such as options or forex), and unmatched or negative-netting withholding tax rows are listed in the import notices for you to check or enter by hand.
+Stock and ETF trades in **USD** (`Order` summary rows, or `Trade` rows if no `Order` rows exist), dividends paired with withholding tax (including reversal/corrected-rate rows), and long USD `Open Positions` summaries (when the statement `Period` end date is present) are added. Non-USD rows (EUR, GBP, etc.), short positions, positive commission rebates, special trade codes (`Ca`, `A`, `Ex`), corporate actions, non-equity trades (such as options or forex), unmatched or negative-netting withholding tax rows, and dividends whose tax country isn't clear are listed in the import notices for you to check or enter by hand.
 
 Flex Query XML/CSV files are not supported in this version.
 
