@@ -37,6 +37,8 @@ export const kit = createKit({
   scope: "sodium",
   parts: {
     Button, Badge: Tag, Alert, AlertTitle, AlertDescription, AlertAction,
+    // Sodium trims its message to the capitals' height, so a whole line here would make the banner taller.
+    AlertDismiss: (p: object) => <div className="type-body-sm ms-2 -me-1 flex h-[1cap] items-center self-start [grid-area:close]" {...p} />,
     Field, FieldLabel, FieldDescription, FieldError, Textarea,
     Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
     SegmentedControl, SegmentedControlItem, Switch, Checkbox,

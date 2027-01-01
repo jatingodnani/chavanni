@@ -30,6 +30,8 @@ export interface Parts {
   AlertTitle: Part;
   AlertDescription: Part;
   AlertAction: Part;
+  /** Where the dismiss button goes, if not in the alert grid's `close` area. */
+  AlertDismiss?: Part;
   Field: Part;
   FieldLabel: Part;
   FieldDescription: Part;
@@ -131,9 +133,15 @@ export interface Kit {
 
 const join = (...names: Array<string | false | undefined>) => names.filter(Boolean).join(" ") || undefined;
 
+/* One line of the message tall, so the taller button centres on it without pushing the text down. */
+const GridDismiss = (props: object) => (
+  <div className="type-body-sm ms-2 -me-1 flex h-lh items-center self-start [grid-area:close]" {...props} />
+);
+
 export function createKit(o: KitOptions): Kit {
   const P = o.parts;
   const middle = o.middle ?? "default";
+  const Dismiss = P.AlertDismiss ?? GridDismiss;
   const sizeOf = (size: "sm" | "md" | "lg" = "md") => (size === "md" ? middle : size);
   const iconSize = { sm: "icon-sm", md: "icon", lg: "icon-lg" } as const;
 
@@ -177,12 +185,19 @@ export function createKit(o: KitOptions): Kit {
     return <P.Badge variant={outline ?? o.badges[tone]} className={join(code && o.text.code, className)} {...rest} />;
   }
 
-  function Callout({ tone = "info", title, children, action, className, role }: CalloutProps) {
+  function Callout({ tone = "info", title, children, action, onDismiss, className, role }: CalloutProps) {
     return (
       <P.Alert status={o.alerts[tone]} announce={tone === "error"} role={role} className={className}>
         {title != null && <P.AlertTitle>{title}</P.AlertTitle>}
         {children != null && children !== false && <P.AlertDescription>{children}</P.AlertDescription>}
         {action != null && <P.AlertAction>{action}</P.AlertAction>}
+        {onDismiss && (
+          <Dismiss data-slot="alert-close">
+            <IconButton label="Dismiss message" size="sm" onClick={onDismiss}>
+              <o.icons.X />
+            </IconButton>
+          </Dismiss>
+        )}
       </P.Alert>
     );
   }

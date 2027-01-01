@@ -127,7 +127,7 @@ Screens are built from `frontend/src/components/ui` (import from `components/ui`
 | `Switch` | A setting that takes effect at once. | A choice that is saved with a form (use `Checkbox`) |
 | `Checkbox` | Picking items, or agreeing to a statement, saved with a form. | |
 | `Badge` | A short status or code beside a value: Locked, Regular, s.112A, Not verified. `soft` for statuses, `outline` and `mono` for codes in capitals, `code` for names in their own case (a file's column headers), `caps` for a spaced-capitals tag such as "GETTING STARTED". | Anything clickable |
-| `Callout` | A note about the whole view: missing costs, a stale feed, a failed import. The fix goes in `action`. | A note about one figure (use `QualityBadge` or `Popover`) |
+| `Callout` | A note about the whole view: missing costs, a stale feed, a failed import. The fix goes in `action`; `onDismiss` adds the ✕ that closes it. | A note about one figure (use `QualityBadge` or `Popover`) |
 | `Card` | A sheet that holds one topic. `as` picks the element (`section`, `form`). Give it padding and layout classes; the theme draws its edge, and in some themes a second box inside. | Nesting a card inside a card |
 | `Tooltip` | Naming what an icon does. Opens on hover and keyboard focus. | Anything a person must read to finish a task |
 | `Popover` | An explanation beside a figure, or a small form. Opens on click, tap and keyboard, and on hover with `openOnHover`. | |
