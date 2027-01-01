@@ -5,7 +5,7 @@ Notable, user-readable changes for each Chavanni release, newest first. Each ver
 ## [Unreleased]
 
 ### Added
-- **Fixed deposits that pay interest at maturity:** in **Edit FD details**, set **Interest payout** to **At maturity** and **Quality** stops asking you to record interest before the deposit matures. The holding stays marked estimated and out of XIRR and TWR. Also returned by MCP, by [shikharvaish28](https://github.com/shikharvaish28) (#618).
+- **Fixed deposits that pay interest at maturity:** in **Edit FD details**, set **Interest payout** to **At maturity** and **Quality** stops asking you to record interest before the deposit matures. The holding stays marked estimated and out of XIRR and TWR. Also returned by MCP, by [shikharvaish28](https://github.com/shikharvaish28) (#622).
 
 ### Fixed
 - **Gold bond prices:** Sovereign Gold Bonds are now valued at NSE's published closing price. Chavanni used to take accrued interest out of it, so value and gains were slightly too low. Nothing to do after updating. Reported by [Andy Sen](https://github.com/andy-sen) (#614).
