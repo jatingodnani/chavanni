@@ -61,6 +61,12 @@ describe("FixedDepositDetails interest payout", () => {
     expect(await savedPayout()).toBeNull();
   });
 
+  it("leaves an untouched choice out, so a later maturity date can count as a renewal", async () => {
+    openForm({ interest_payout: "at_maturity" });
+    fireEvent.change(screen.getByLabelText("Maturity (optional)"), { target: { value: "2030-12-31" } });
+    expect(await savedPayout()).toBeUndefined();
+  });
+
   it("is not offered for a bank snapshot", () => {
     render(
       <FixedDepositDetails

@@ -45,7 +45,8 @@ export function FixedDepositDetails({
       account_id: deposit.account_id,
       rate_pct: rate.trim() || null,
       maturity_date: maturity || null,
-      interest_payout: payout || null,
+      // Sent only when changed: an untouched choice must not count as choosing it again.
+      ...(payout !== (deposit.interest_payout ?? "") ? { interest_payout: payout || null } : {}),
       ...(reference.trim() ? { reference } : clearReference ? { reference: null } : {}),
     };
     try {
