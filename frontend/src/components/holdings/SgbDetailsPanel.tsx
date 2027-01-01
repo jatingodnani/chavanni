@@ -105,9 +105,9 @@ export const SgbDetailsPanel: React.FC<{
           className="space-y-2"
         >
           <p className="text-xs text-ink-muted leading-snug">
-            This ISIN is not in the built-in tranche table. Enter its details. The dates
-            decide how a redemption is taxed. The nominal issue price is only the coupon base and is
-            never your purchase cost.
+            This ISIN is not in the built-in tranche table. Enter its details. The dates help
+            decide how a redemption is taxed. The nominal issue price is only the coupon base; gains
+            use the purchase cost you recorded.
           </p>
           <div className="grid grid-cols-2 gap-1.5">
             <Field label="Issue date">
