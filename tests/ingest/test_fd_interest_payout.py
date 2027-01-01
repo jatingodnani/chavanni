@@ -260,10 +260,40 @@ def test_reversing_the_renewal_entries_restores_the_choice(app):
     choose(client, fd)
     renew_by_hand(client, fd, closed_on="2025-06-01", reopened_on="2025-06-05")
     assert payout(client, fd) is None
-    ids = [r["id"] for r in conn.execute("SELECT id FROM ledger_events WHERE trade_date > '2024-01-01'")]
+    reverse_entries(client, conn, "trade_date > '2024-01-01'")
+    assert payout(client, fd) == "at_maturity"
+
+
+def reverse_entries(client, conn, where: str) -> None:
+    ids = [r["id"] for r in conn.execute(f"SELECT id FROM ledger_events WHERE {where}")]
     response = client.post("/api/events/bulk-delete", json={"event_ids": ids}, headers=ORIGIN)
     assert response.status_code == 200, response.text
+
+
+def test_reversing_the_first_deposit_does_not_give_its_choice_to_the_renewal(app):
+    _cfg, conn, client = app
+    fd = open_fd(client, day="2022-01-01")
+    choose(client, fd)
+    renew_by_hand(client, fd, closed_on="2025-06-01", reopened_on="2025-06-05")
+    reverse_entries(client, conn, "trade_date < '2025-06-05'")
+    assert payout(client, fd) is None
+    assert codes(client, fd) == {FD_BALANCE_ESTIMATED}
+
+
+def test_a_choice_made_for_the_renewal_does_not_reach_the_first_deposit(app):
+    cfg, conn, client = app
+    fd = open_fd(client, day="2022-01-01")
+    renew_by_hand(client, fd, closed_on="2025-06-01", reopened_on="2025-06-05")
+    choose(client, fd)
     assert payout(client, fd) == "at_maturity"
+
+    (past,) = mcp_call(cfg, "get_holdings", {"as_of": "2024-12-31"})["rows"]
+    assert past["fd_interest_payout"] is None
+    assert {r["code"] for r in past["quality"]["reasons"]} == {FD_BALANCE_ESTIMATED}
+
+    reverse_entries(client, conn, "trade_date >= '2025-06-01'")
+    assert payout(client, fd) is None
+    assert codes(client, fd) == {FD_BALANCE_ESTIMATED}
 
 
 @pytest.mark.parametrize("saved", [

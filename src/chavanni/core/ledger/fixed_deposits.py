@@ -381,9 +381,18 @@ def interest_payout(ledger: Ledger, instrument_id: int, *, as_of: date | None = 
         or _saved_date(terms.get("maturity_date")) is None
     ):
         return None
-    low, high = sorted((chosen_for, as_of or ledger.as_of))
+    cut = as_of or ledger.as_of
+    # The contribution that opened the chosen cycle must still be there: a past report, or a
+    # reversal, can leave only another cycle's entries, and the choice was never made for that one.
+    opened = any(
+        ev.event_type == "CONTRIBUTION" and ev.trade_date == chosen_for
+        for events in _deposit_events(ledger, instrument_id, cut=cut).values()
+        for ev in events
+    )
     _starts, renewals = _cycle_starts(ledger, instrument_id)
-    return None if any(low < day <= high for day in renewals) else PAYOUT_AT_MATURITY
+    if not opened or any(chosen_for < day <= cut for day in renewals):
+        return None
+    return PAYOUT_AT_MATURITY
 
 
 def stored_payout(terms: Mapping[str, str]) -> dict[str, str]:
