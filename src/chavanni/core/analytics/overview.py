@@ -55,6 +55,7 @@ from chavanni.core.ledger.models import (
 from chavanni.core.ledger.quality import (
     COST_UNKNOWN,
     FD_BALANCE_ESTIMATED,
+    FD_INTEREST_AT_MATURITY,
     FD_SNAPSHOT_ONLY,
     GIFT_MATCH_AMBIGUOUS,
     PRINCIPAL_REPAYMENT_UNMATCHED,
@@ -654,7 +655,7 @@ def compute_overview(
         FX_RATE_MISSING in codes for codes in ov_left_out.twr_reasons.values()
     )
     n_fd_excluded = sum(
-        FD_SNAPSHOT_ONLY in codes or FD_BALANCE_ESTIMATED in codes
+        any(c in codes for c in (FD_SNAPSHOT_ONLY, FD_BALANCE_ESTIMATED, FD_INTEREST_AT_MATURITY))
         for codes in ov_left_out.twr_reasons.values()
     )
     xirr_split = {i for i, codes in portfolio_left.items() if UNRECORDED_US_SPLIT in codes}

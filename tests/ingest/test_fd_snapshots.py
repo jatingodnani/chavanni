@@ -12,7 +12,7 @@ from chavanni.core.ingest.parsers.chavanni_csv import parse_chavanni_csv
 from chavanni.core.ingest.parsers.standard_statement import parse_standard_statement_dict
 from chavanni.core.ingest.pipeline import commit_import, preview_import, reverse_import
 from chavanni.core.ledger.engine import load_ledger
-from chavanni.core.ledger.fixed_deposits import FD_STALE_INTEREST_DAYS, fd_balance_estimate_reason
+from chavanni.core.ledger.fixed_deposits import FD_STALE_INTEREST_DAYS, fd_balance_estimate
 from chavanni.core.ledger.quality import COST_UNKNOWN, FD_BALANCE_ESTIMATED, FD_SNAPSHOT_ONLY
 from chavanni.core.ledger_export import export_ledger_archive
 from chavanni.mcp.server import create_mcp_server
@@ -167,7 +167,7 @@ def test_open_snapshot_freshness_and_zero_balance(tmp_path, days_ago, matured, m
         assert item["instrument_id"] == row["instrument_id"]
         assert message in item["detail"]
         import_file(conn, cfg, chavanni(snapshot(today, "0"), header=HEADER), "closed.csv", pan=PAN)
-        assert fd_balance_estimate_reason(load_ledger(conn), row["instrument_id"]) is None
+        assert fd_balance_estimate(load_ledger(conn), row["instrument_id"]) is None
         assert not any(item["code"] in {FD_SNAPSHOT_ONLY, FD_BALANCE_ESTIMATED}
                        for item in client.get("/api/data-health").json()["items"])
     conn.close()

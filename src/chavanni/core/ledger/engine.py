@@ -11055,9 +11055,10 @@ def compute_holdings(
             )
             fd_estimate_note = None
             if inst.kind == FIXED_DEPOSIT_KIND and not missing_deposit_principal:
-                from chavanni.core.ledger.fixed_deposits import fd_balance_estimate_reason
+                from chavanni.core.ledger.fixed_deposits import fd_balance_estimate
 
-                fd_estimate_note = fd_balance_estimate_reason(ledger, inst_id, pan=pan)
+                if estimate := fd_balance_estimate(ledger, inst_id, pan=pan):
+                    fd_estimate_note = estimate.note
             results.append(
                 HoldingSummary(
                     instrument_id=inst_id,

@@ -60,7 +60,6 @@ from chavanni.core.ledger.quality import (
     CORPORATE_ACTION_SIDE,
     COST_UNKNOWN,
     DISPOSAL_VALUE_UNKNOWN,
-    FD_BALANCE_ESTIMATED,
     FD_SNAPSHOT_ONLY,
     FX_RATE_MISSING,
     GIFT_MATCH_AMBIGUOUS,
@@ -1345,10 +1344,10 @@ def _scope_return_reasons(
                 PROVIDENT_INVESTED_UNKNOWN if inst.kind in ("epf", "ppf") else COST_UNKNOWN
             )
         if inst.kind == "fixed_deposit" and state.balance > ZERO:
-            from chavanni.core.ledger.fixed_deposits import fd_balance_estimate_reason
+            from chavanni.core.ledger.fixed_deposits import fd_balance_estimate
 
-            if fd_balance_estimate_reason(ledger, inst_id, pan=pan, as_of=cutoff) is not None:
-                base[inst_id].add(FD_BALANCE_ESTIMATED)
+            if estimate := fd_balance_estimate(ledger, inst_id, pan=pan, as_of=cutoff):
+                base[inst_id].add(estimate.code)
 
     # Share mergers and demergers: neutral only when both instruments and accounts are counted.
     share_links: set[tuple[int, int]] = set()

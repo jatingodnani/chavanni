@@ -88,6 +88,8 @@ FOREIGN_TAX_UNVERIFIED = "foreign_tax_unverified"
 CUSTOM_PRICE_OLD = "custom_price_old"
 # An open fixed deposit has passed maturity or has no interest recorded in over a year.
 FD_BALANCE_ESTIMATED = "fd_balance_estimated"
+# The same missing interest, on a deposit that pays it at maturity: nothing for the user to fix.
+FD_INTEREST_AT_MATURITY = "fd_interest_at_maturity"
 FD_SNAPSHOT_ONLY = "fd_snapshot_only"
 
 # Keys in `ledger_events.detail`.
@@ -336,6 +338,7 @@ RETURN_LEFT_OUT_LABELS = {
     NPS_SCHEME_CHANGE: "units moved between NPS schemes",
     PROVIDENT_INVESTED_UNKNOWN: "a provident fund stated balance does not match its rows",
     FD_BALANCE_ESTIMATED: "a fixed-deposit balance may be out of date",
+    FD_INTEREST_AT_MATURITY: "interest on a fixed deposit is due at maturity",
     FD_SNAPSHOT_ONLY: "a fixed deposit has reported balances without transaction history",
     GIFT_MATCH_AMBIGUOUS: "a transfer between family members could not be matched clearly",
     PRINCIPAL_REPAYMENT_UNMATCHED: "a bond's principal repayment and the units held don't match up",
@@ -353,6 +356,7 @@ TWR_LEFT_OUT_REASONS = frozenset(
         CORPORATE_ACTION_SIDE,
         PROVIDENT_INVESTED_UNKNOWN,
         FD_BALANCE_ESTIMATED,
+        FD_INTEREST_AT_MATURITY,
         FD_SNAPSHOT_ONLY,
         GIFT_MATCH_AMBIGUOUS,
         PRINCIPAL_REPAYMENT_UNMATCHED,
@@ -821,6 +825,16 @@ _REASON_SPECS: dict[str, ReasonSpec] = {
         detail_complete=True,
         statement="This fixed deposit's balance may be outdated.",
     ),
+    FD_INTEREST_AT_MATURITY: ReasonSpec(
+        FD_INTEREST_AT_MATURITY,
+        "Interest due at maturity",
+        "Interest is due at maturity. This balance doesn't include interest earned so far.",
+        ESTIMATED,
+        "/holdings",
+        "Open fixed deposit",
+        detail_complete=True,
+        statement="Interest on this fixed deposit is due at maturity.",
+    ),
     FD_SNAPSHOT_ONLY: ReasonSpec(
         FD_SNAPSHOT_ONLY,
         "FD snapshot only",
@@ -1099,6 +1113,7 @@ REASON_ORDER: tuple[str, ...] = (
     CUSTOM_PRICE_HISTORY_MISSING,
     CUSTOM_PRICE_OLD,
     FD_BALANCE_ESTIMATED,
+    FD_INTEREST_AT_MATURITY,
     FD_SNAPSHOT_ONLY,
     CLASSIFICATION_GUESSED,
     HOLDING_PERIOD_UNVERIFIED,
@@ -1142,6 +1157,7 @@ _NET_VALUE_CODES = frozenset(
         PRICE_STALE,
         CUSTOM_PRICE_OLD,
         FD_BALANCE_ESTIMATED,
+        FD_INTEREST_AT_MATURITY,
         UNITS_MISMATCH,
         POSSIBLE_DOUBLE_COUNT,
     }
@@ -1167,6 +1183,7 @@ _GAIN_CODES = frozenset(
         PRICE_STALE,
         CUSTOM_PRICE_OLD,
         FD_BALANCE_ESTIMATED,
+        FD_INTEREST_AT_MATURITY,
         UNITS_MISMATCH,
         POSSIBLE_DOUBLE_COUNT,
         BONUS_STRIPPING,
@@ -1208,7 +1225,13 @@ _TAX_CODES = _REALIZED_CODES | frozenset(
 )
 # The snapshot tracking mode limits return coverage without creating a quality issue.
 _XIRR_CODES = (frozenset(RETURN_LEFT_OUT_LABELS) - {FD_SNAPSHOT_ONLY}) | frozenset(
-    {PRICE_STALE, CUSTOM_PRICE_OLD, FD_BALANCE_ESTIMATED, UNITS_MISMATCH}
+    {
+        PRICE_STALE,
+        CUSTOM_PRICE_OLD,
+        FD_BALANCE_ESTIMATED,
+        FD_INTEREST_AT_MATURITY,
+        UNITS_MISMATCH,
+    }
 )
 _TWR_CODES = (TWR_LEFT_OUT_REASONS - {FD_SNAPSHOT_ONLY}) | frozenset(
     {
@@ -1218,6 +1241,7 @@ _TWR_CODES = (TWR_LEFT_OUT_REASONS - {FD_SNAPSHOT_ONLY}) | frozenset(
         CUSTOM_PRICE_HISTORY_MISSING,
         CUSTOM_PRICE_OLD,
         FD_BALANCE_ESTIMATED,
+        FD_INTEREST_AT_MATURITY,
         UNITS_MISMATCH,
     }
 )
@@ -3225,15 +3249,15 @@ def holding_quality(
         if kind == "custom" and price_date is not None and price_date < ledger.as_of:
             reasons.append(make_reason(CUSTOM_PRICE_OLD, value=market_value))
         elif kind == FIXED_DEPOSIT_KIND:
-            from chavanni.core.ledger.fixed_deposits import fd_balance_estimate_reason
+            from chavanni.core.ledger.fixed_deposits import fd_balance_estimate
 
-            fd_detail = fd_balance_estimate_reason(ledger, h.instrument_id, pan=pan)
-            if fd_detail is not None:
+            estimate = fd_balance_estimate(ledger, h.instrument_id, pan=pan)
+            if estimate is not None:
                 reasons.append(
                     make_reason(
-                        FD_BALANCE_ESTIMATED,
+                        estimate.code,
                         value=market_value,
-                        detail=fd_detail,
+                        detail=estimate.note,
                         link_path=f"/holdings?instrument={h.instrument_id}",
                         link_label="Open fixed deposit",
                     )
