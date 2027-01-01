@@ -119,6 +119,10 @@ _TRADE_CODE_LABELS = {
 _DATE_FORMATS = ("%Y-%m-%d", "%Y%m%d", "%m/%d/%Y", "%d-%b-%Y", "%B %d, %Y", "%b %d, %Y")
 _TIME_FORMATS = ("%H:%M:%S", "%H:%M", "%H%M%S", "%H%M")
 _DEFAULT_COUNTRY_BY_CURRENCY = {"USD": "US", "INR": "IN", "GBP": "GB"}
+# Withholding rows end "- TW Tax", sometimes followed by a note in parentheses.
+_TAX_ROW_COUNTRY_RE = re.compile(r"\s-\s*([A-Z]{2})\s+Tax(?:\s*\([^()]*\))*$", re.IGNORECASE)
+# "Split 2 for 1"; the number keeps a company named "... Split ..." from matching.
+_SPLIT_RE = re.compile(r"\bsplit\s+\d", re.IGNORECASE)
 
 
 # --- Shared IBKR normalized model (reusable by a future Flex Query XML reader) ---------------------
@@ -493,10 +497,22 @@ def _resolve_instrument(
     )
 
 
-def _tax_country(currency: str, isin: str | None) -> str | None:
+def _tax_country(currency: str, isin: str | None, taxes: list[_IbkrCashEvent]) -> tuple[str | None, bool]:
+    """Return `(country, unclear)` for the tax withheld on one dividend."""
+    # An ADR has a US ISIN but foreign tax, so the country named on the tax row comes first.
+    totals: dict[str | None, Decimal] = defaultdict(Decimal)
+    for tax in taxes:
+        match = _TAX_ROW_COUNTRY_RE.search(tax.description)
+        totals[match.group(1).upper() if match else None] += tax.amount
+    if any(code is not None for code in totals):
+        # A country whose charges were all reversed took no tax.
+        left = [code for code, total in totals.items() if total != _ZERO]
+        if len(left) == 1 and left[0] is not None:
+            return left[0], False
+        return None, True
     if isin and len(isin) >= 2 and isin[:2].isalpha():
-        return isin[:2].upper()
-    return _DEFAULT_COUNTRY_BY_CURRENCY.get(currency.upper())
+        return isin[:2].upper(), False
+    return _DEFAULT_COUNTRY_BY_CURRENCY.get(currency.upper()), False
 
 
 # --- Shared normalization -> ParsedStatement -------------------------------------------------------
@@ -814,13 +830,18 @@ def _build_statement(data: _IbkrStatementData) -> ParsedStatement:
             tax_amt = paired_tax if idx == 0 else _ZERO
             detail = {}
             if tax_amt > _ZERO:
-                country = _tax_country(currency, inst.isin)
+                country, unclear = _tax_country(currency, inst.isin, taxes)
                 detail = {
                     "foreign_tax_withheld": normalized_decimal(tax_amt),
                     "dividend_tax_date": pay_date.isoformat(),
                 }
                 if country:
                     detail["dividend_tax_country"] = country
+                if unclear:
+                    warnings.append(
+                        f"Tax country for {symbol} on {pay_date.isoformat()} is not clear from the "
+                        "withholding tax rows; fill in the tax country by hand."
+                    )
             dedup = compute_dedup_key(
                 event_type="DIVIDEND",
                 instrument_key=inst.instrument_key,
@@ -1155,19 +1176,26 @@ def _read_activity_csv(data: bytes, filename: str) -> _IbkrStatementData:
                 )
             )
         elif section_key == "corporate actions":
+            asset_category = _clean_text(row.get("asset category", ""))
+            if norm_heading(asset_category).startswith("total"):
+                continue
+            desc = _clean_text(row.get("description", ""))
+            date_text = row.get("date/time", "") or row.get("report date", "")
+            if _SPLIT_RE.search(desc):
+                # A split's Report Date is its ex-date; Date/Time is often the evening before.
+                date_text = row.get("report date", "") or date_text
             action_date = _parse_date(
-                row.get("date/time", "") or row.get("report date", ""),
+                date_text,
                 field_name="corporate action date",
                 line=rec.line,
                 allow_blank=True,
             )
-            desc = _clean_text(row.get("description", ""))
             symbol, _isin = _extract_symbol_isin(desc)
             corporate_actions.append(
                 _IbkrCorporateAction(
                     action_date=action_date,
                     symbol=symbol,
-                    asset_category=_clean_text(row.get("asset category", "")),
+                    asset_category=asset_category,
                     currency=_clean_text(row.get("currency", "")).upper(),
                     description=desc,
                     line=rec.line,

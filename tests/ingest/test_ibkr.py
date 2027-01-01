@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from chavanni.core.ingest.accounts import manual_account_identity
-from chavanni.core.ingest.models import IngestionError
+from chavanni.core.ingest.models import IngestionError, ParsedStatement
 from chavanni.core.ingest.parsers import detect, ibkr, parse
 from chavanni.core.ingest.pipeline import commit_import, preview_import
 from chavanni.core.ledger.engine import compute_holdings, load_ledger, replay_lots
@@ -1255,3 +1255,139 @@ def test_cancelled_order_does_not_suppress_valid_fill_and_month_date_parses() ->
     assert by_key["EQUITY:GAMMA"].trade_date == date(2026, 2, 12)
     assert "order_execution_time" not in by_key["EQUITY:GAMMA"].detail
     assert any("cancelled trade (Ca)" in w for w in stmt.warnings)
+
+
+def _parse_section(section: list[list[str]]) -> ParsedStatement:
+    rows = [
+        ["Statement", "Header", "Field Name", "Field Value"],
+        ["Statement", "Data", "BrokerName", "Interactive Brokers LLC"],
+        ["Account Information", "Header", "Field Name", "Field Value"],
+        ["Account Information", "Data", "Account", ACCOUNT_ID],
+        *section,
+    ]
+    raw = _csv_bytes(rows)
+    return parse(detect(raw, "activity.csv"), raw, "activity.csv")
+
+
+def _dividend(*tax_rows: tuple[str, str]) -> tuple[dict[str, str], list[str]]:
+    """Parse one US-ISIN dividend with `(description ending, amount)` withholding rows."""
+    desc = "ACME(US0000000010) Cash Dividend USD 1.00 per Share"
+    stmt = _parse_section(
+        [
+            ["Dividends", "Header", "Currency", "Date", "Description", "Amount"],
+            ["Dividends", "Data", "USD", "2026-05-04", f"{desc} (Ordinary Dividend)", "20.00"],
+            ["Withholding Tax", "Header", "Currency", "Date", "Description", "Amount", "Code"],
+            *(
+                ["Withholding Tax", "Data", "USD", "2026-05-04", f"{desc}{ending}", amount, ""]
+                for ending, amount in tax_rows
+            ),
+        ]
+    )
+    [event] = stmt.events
+    return event.detail, stmt.warnings
+
+
+def test_adr_statement_takes_the_tax_country_from_the_row_and_the_split_ex_date() -> None:
+    raw = b"""\
+Statement,Header,Field Name,Field Value
+Statement,Data,BrokerName,Interactive Brokers LLC
+Statement,Data,Title,Activity Statement
+Statement,Data,Period,"January 1, 2026 - December 31, 2026"
+Account Information,Header,Field Name,Field Value
+Account Information,Data,Account,U1234567
+Trades,Header,DataDiscriminator,Asset Category,Currency,Symbol,Date/Time,Quantity,T. Price,C. Price,Proceeds,Comm/Fee,Basis,Realized P/L,MTM P/L,Code
+Trades,Data,Order,Stocks,USD,ACME,"2026-02-10, 10:15:00",10,100.00,101.00,-1000.00,-1.00,1001.00,0,10.00,O
+Corporate Actions,Header,Asset Category,Currency,Report Date,Date/Time,Description,Quantity,Proceeds,Value,Realized P/L,Code
+Corporate Actions,Data,Stocks,USD,2026-03-10,"2026-03-09, 20:25:00","ACME(US0000000010) Split 2 for 1 (ACME, ACME CORP, US0000000010)",10,0,0,0,
+Corporate Actions,Data,Total,,,,,,0,0,0,
+Dividends,Header,Currency,Date,Description,Amount
+Dividends,Data,USD,2026-05-04,ACME(US0000000010) Cash Dividend USD 1.00 per Share (Ordinary Dividend),20.00
+Withholding Tax,Header,Currency,Date,Description,Amount,Code
+Withholding Tax,Data,USD,2026-05-04,ACME(US0000000010) Cash Dividend USD 1.00 per Share - TW Tax,-4.20,
+"""
+    stmt = parse(detect(raw, "activity.csv"), raw, "activity.csv")
+
+    [dividend] = [e for e in stmt.events if e.event_type == "DIVIDEND"]
+    assert dividend.detail["dividend_tax_country"] == "TW"
+    [warning] = stmt.warnings
+    assert "corporate action" in warning and "ACME" in warning and "2026-03-10" in warning
+
+
+@pytest.mark.parametrize(
+    "tax_rows",
+    [
+        [(" - tw tax (Exempt)", "-4.20")],
+        [(" - US Tax", "-3.00"), (" - US Tax", "3.00"), (" - TW Tax", "-4.20")],
+    ],
+)
+def test_tax_country_comes_from_the_rows_that_still_charge_tax(
+    tax_rows: list[tuple[str, str]],
+) -> None:
+    detail, warnings = _dividend(*tax_rows)
+    assert detail["dividend_tax_country"] == "TW"
+    assert warnings == []
+
+
+@pytest.mark.parametrize(
+    "tax_rows",
+    [
+        [(" - TW Tax", "-3.00"), (" - US Tax", "-1.00")],
+        [(" - TW Tax", "-3.00"), (" Tax", "-1.00")],
+        [(" - TW Tax", "-3.00"), (" - TW Tax", "3.00"), (" Tax", "-4.00")],
+    ],
+)
+def test_unclear_tax_country_is_left_blank_with_a_notice(tax_rows: list[tuple[str, str]]) -> None:
+    detail, warnings = _dividend(*tax_rows)
+    assert detail["foreign_tax_withheld"] == "4"
+    assert "dividend_tax_country" not in detail
+    [warning] = warnings
+    assert "ACME" in warning and "2026-05-04" in warning
+
+
+def test_tax_country_falls_back_to_the_isin_when_no_row_names_one() -> None:
+    detail, warnings = _dividend((" Tax", "-3.00"))
+    assert detail["dividend_tax_country"] == "US"
+    assert warnings == []
+
+
+_ACTION_HEADER = [
+    "Corporate Actions",
+    "Header",
+    "Asset Category",
+    "Currency",
+    "Report Date",
+    "Date/Time",
+    "Description",
+    "Quantity",
+]
+_SPLIT = "ACME(US0000000010) Split 2 for 1 (ACME, ACME CORP, US0000000010)"
+_MERGER = "ACME(US0000000010) Merged(Acquisition) with SPLIT CORP"
+
+
+def _action_warnings(*rows: list[str]) -> list[str]:
+    return _parse_section([_ACTION_HEADER, *rows]).warnings
+
+
+def _action_row(report_date: str, date_time: str, desc: str = _SPLIT) -> list[str]:
+    return ["Corporate Actions", "Data", "Stocks", "USD", report_date, date_time, desc, "6"]
+
+
+def test_corporate_action_total_rows_are_skipped_before_their_dates_are_read() -> None:
+    totals = [
+        ["Corporate Actions", "Data", label, "", "n/a", "n/a", "", "0"]
+        for label in ("Total", "Total in USD")
+    ]
+    assert len(_action_warnings(_action_row("2026-03-10", "2026-03-10"), *totals)) == 1
+
+
+@pytest.mark.parametrize(
+    ("desc", "report_date", "expected"),
+    [
+        (_SPLIT, "2026-03-10", "2026-03-10"),
+        (_SPLIT, "", "2026-03-09"),
+        (_MERGER, "2026-03-10", "2026-03-09"),
+    ],
+)
+def test_corporate_action_notice_date(desc: str, report_date: str, expected: str) -> None:
+    [warning] = _action_warnings(_action_row(report_date, "2026-03-09, 20:25:00", desc))
+    assert expected in warning
