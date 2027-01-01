@@ -201,6 +201,38 @@ def test_invalid_payout_choices_are_refused(app):
     assert payout(client, fd) is None
 
 
+def test_a_deposit_without_its_opening_contribution_refuses_the_choice(app):
+    _cfg, _conn, client = app
+    response = _fd_manual(
+        client, "100", event_type="INTEREST", trade_date="2025-01-01", fd_reference="FD-A",
+        fd_rate_pct="7", fd_maturity_date=MATURITY,
+    )
+    assert response.status_code == 200, response.text
+    fd = response.json()
+    refused = patch(client, fd, interest_payout="at_maturity")
+    assert refused.status_code == 400
+    assert "opening contribution" in refused.json()["detail"]
+
+    move(client, fd, "CONTRIBUTION", "2025-01-01", "50000")
+    choose(client, fd)
+    assert payout(client, fd) == "at_maturity"
+
+
+def test_a_closed_cycle_does_not_take_a_choice_made_before_the_renewal_is_recorded(app):
+    cfg, _conn, client = app
+    fd = open_fd(client, day="2022-01-01")
+    move(client, fd, "INTEREST", "2024-01-01", "7000")
+    move(client, fd, "WITHDRAWAL", "2024-01-01", "57000")
+    move(client, fd, "INTEREST", "2026-01-01", "100")
+    assert patch(client, fd, interest_payout="at_maturity").status_code == 400
+    (past,) = mcp_call(cfg, "get_holdings", {"as_of": "2023-12-31"})["rows"]
+    assert {r["code"] for r in past["quality"]["reasons"]} == {FD_BALANCE_ESTIMATED}
+
+    move(client, fd, "CONTRIBUTION", "2025-01-01", "57000")
+    choose(client, fd)
+    assert payout(client, fd) == "at_maturity"
+
+
 def renew_by_hand(client, fd, *, closed_on: str, reopened_on: str) -> None:
     move(client, fd, "INTEREST", closed_on, "7000")
     move(client, fd, "WITHDRAWAL", closed_on, "57000")

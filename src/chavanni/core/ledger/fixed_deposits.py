@@ -293,6 +293,7 @@ class _Replay(NamedTuple):
     contributions: list[date]  # of the open cycle
     interests: list[date]  # of the open cycle
     starts: list[date]  # first day of every cycle, oldest first
+    open_since: date | None  # first day of the open cycle
 
 
 def _deposit_events(
@@ -348,7 +349,7 @@ def _replay_cycles(events: Iterable[LedgerEvent]) -> _Replay:
                     contribs.clear()
                     interests.clear()
                     closed = True
-    return _Replay(bal, contribs, interests, starts)
+    return _Replay(bal, contribs, interests, starts, None if closed else starts[-1])
 
 
 def _cycle_starts(ledger: Ledger, instrument_id: int) -> tuple[set[date], set[date]]:
@@ -409,11 +410,11 @@ def payout_for_current_cycle(ledger: Ledger, instrument_id: int, payout: str) ->
     """The keys to save when a payout is chosen now."""
     if payout != PAYOUT_AT_MATURITY:
         raise ValueError("Interest payout must be at_maturity, or empty for unspecified.")
-    starts, _renewals = _cycle_starts(ledger, instrument_id)
-    return {
-        _PAYOUT_KEY: payout,
-        _PAYOUT_FROM_KEY: max(starts, default=ledger.as_of).isoformat(),
-    }
+    replays = [_replay_cycles(events) for events in _deposit_events(ledger, instrument_id).values()]
+    open_since = [r.open_since for r in replays if r.open_since is not None]
+    if not open_since:
+        raise ValueError("Record the deposit's opening contribution before choosing an interest payout.")
+    return {_PAYOUT_KEY: payout, _PAYOUT_FROM_KEY: max(open_since).isoformat()}
 
 
 def fd_balance_estimate(
