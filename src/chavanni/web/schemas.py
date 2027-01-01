@@ -50,7 +50,7 @@ QUALITY_REASONS_DESC = (
     "`sale_price_unknown`, `disposal_value_unknown`, `price_missing`, `unmatched_disposal`, "
     "`fmv_2018_missing`, `units_mismatch`, `price_stale`, `classification_guessed`, "
     "`holding_period_unverified`, `epf_employee_amount_missing`, `epf_split_unknown`, "
-    "`provident_invested_unknown`, `bonus_stripping`, `segregation_cost_unverified` and `sgb_price_estimated`. The `quality` object carries the state, counts "
+    "`provident_invested_unknown`, `bonus_stripping` and `segregation_cost_unverified`. The `quality` object carries the state, counts "
     "and affected value; see core/ledger/quality.py (issue #17)."
 )
 
@@ -1417,10 +1417,6 @@ class PricePointDto(BaseModel):
     as_of: str
     price: str
     source: str
-    sgb_price_estimated: bool = Field(
-        default=False,
-        description="True when an exchange SGB price could not be cleaned because details/coupon are missing.",
-    )
 
 
 class CorporateActionEffectDto(BaseModel):

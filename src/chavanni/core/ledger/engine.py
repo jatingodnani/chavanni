@@ -190,7 +190,6 @@ from chavanni.core.rsu import (
     rsu_linked_vest_key,
     rsu_vest_key,
 )
-from chavanni.core.sgb import EXCHANGE_PRICE_SOURCES, clean_sgb_exchange_prices
 from chavanni.core.tax.bonus_stripping import (
     BonusTransferTracker,
     PendingBonusUpdate,
@@ -1315,25 +1314,6 @@ def load_ledger(
                 pts = [p for p in pts if normalize_currency(p.currency) == inst_ccy]
             if pts:
                 prices_by_inst[canon].extend(pts)
-
-    # SGB exchange prices are published dirty (accrued coupon included). Clean them in one place
-    # when loaded for use, using the ISIN tranche table or later-entered user details, so stored
-    # prices stay exactly as published and details saved later apply without another sync.
-    for inst_id, series in list(prices_by_inst.items()):
-        inst = instruments.get(inst_id)
-        if inst is None or inst.kind != "sgb" or not series:
-            continue
-        raw_points = [(p.as_of, p.source, p.price, p.prev_close) for p in series]
-        cleaned, estimated = clean_sgb_exchange_prices(inst.isin, inst.metadata, raw_points)
-        prices_by_inst[inst_id] = [
-            replace(
-                p,
-                price=clean_price,
-                prev_close=clean_prev,
-                sgb_price_estimated=(estimated and p.source in EXCHANGE_PRICE_SOURCES),
-            )
-            for p, (clean_price, clean_prev) in zip(series, cleaned, strict=True)
-        ]
 
     # Scheme classification: read the rows of every linked instrument as the survivor's.
     scheme_classes: dict[int, list[SchemeClassRow]] = defaultdict(list)

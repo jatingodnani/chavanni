@@ -675,9 +675,6 @@ class PricePoint:
     price: Decimal
     prev_close: Decimal | None
     currency: str
-    # An exchange SGB price whose accrued coupon could not be removed (details/coupon missing):
-    # price is as published and its clean value is an estimate.
-    sgb_price_estimated: bool = False
     # Set when a foreign price is converted to rupees at a valuation date.
     fx_rate: Decimal | None = None
     fx_date: date | None = None
